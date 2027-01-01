@@ -1,0 +1,22 @@
+# Rust build artifacts (keep release/TrafficMonitor.exe for direct download)
+/target/
+
+# Unused scratch / preview assets
+/assets/app_preview.png
+
+# Local runtime / user config & logs
+config.json
+*.log
+*.tmp
+*.bak
+*.pdb
+*.ilk
+
+# OS & editor files
+Thumbs.db
+Desktop.ini
+.DS_Store
+.vscode/
+.idea/
+*.swp
+*.swo
