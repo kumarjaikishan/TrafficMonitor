@@ -464,11 +464,7 @@ impl AppState {
         if !self.cfg.show_taskbar_wnd {
             self.d2d_tb_renderer = None;
             self.gdi_tb_renderer = None;
-            if self.last_tb_pos.take().is_some() {
-                unsafe {
-                    let _ = ShowWindow(self.tb_hwnd, SW_HIDE);
-                }
-            }
+            taskbar::hide_taskbar_window(self.tb_hwnd, &mut self.last_tb_pos);
             return;
         }
         match self.cfg.render_mode {
@@ -924,6 +920,8 @@ extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM
                 && let Some(st) = guard.as_mut()
             {
                 st.add_tray_icon();
+                st.last_tb_pos = None;
+                st.update_taskbar();
             }
         });
         return LRESULT(0);

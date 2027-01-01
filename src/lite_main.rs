@@ -33,16 +33,17 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CS_DBLCLKS, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyIcon,
-    DestroyMenu, DispatchMessageW, FindWindowExW, FindWindowW, GetCursorPos, GetMessageW,
-    GetWindowRect, HICON, HMENU, HWND_TOPMOST, IsWindowVisible, KillTimer, LoadCursorW,
-    MENU_ITEM_FLAGS, MF_CHECKED, MF_GRAYED, MF_POPUP, MF_SEPARATOR, MF_STRING, MF_UNCHECKED, MSG,
-    PostMessageW, PostQuitMessage, RegisterClassExW, RegisterWindowMessageW, SW_HIDE,
-    SW_SHOWNORMAL, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SetForegroundWindow,
-    SetTimer, SetWindowPos, ShowWindow, TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_RETURNCMD,
-    TPM_RIGHTBUTTON, TrackPopupMenuEx, TranslateMessage, WM_APP, WM_CONTEXTMENU, WM_DESTROY,
-    WM_DISPLAYCHANGE, WM_DPICHANGED, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
-    WM_NULL, WM_RBUTTONUP, WM_SETTINGCHANGE, WM_TIMER, WNDCLASSEXW, WS_EX_LAYERED,
-    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    DestroyMenu, DispatchMessageW, FindWindowExW, FindWindowW, GW_HWNDPREV, GWLP_HWNDPARENT,
+    GetCursorPos, GetMessageW, GetWindow, GetWindowLongPtrW, GetWindowRect, HICON, HMENU,
+    HWND_TOPMOST, IsWindowVisible, KillTimer, LoadCursorW, MENU_ITEM_FLAGS, MF_CHECKED, MF_GRAYED,
+    MF_POPUP, MF_SEPARATOR, MF_STRING, MF_UNCHECKED, MSG, PostMessageW, PostQuitMessage,
+    RegisterClassExW, RegisterWindowMessageW, SW_HIDE, SW_SHOWNORMAL, SWP_NOACTIVATE, SWP_NOMOVE,
+    SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SetForegroundWindow, SetTimer, SetWindowLongPtrW,
+    SetWindowPos, ShowWindow, TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_RETURNCMD, TPM_RIGHTBUTTON,
+    TrackPopupMenuEx, TranslateMessage, WM_APP, WM_CONTEXTMENU, WM_DESTROY, WM_DISPLAYCHANGE,
+    WM_DPICHANGED, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_NULL,
+    WM_RBUTTONUP, WM_SETTINGCHANGE, WM_TIMER, WNDCLASSEXW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
+    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 use windows::core::{PCWSTR, w};
 
@@ -335,31 +336,22 @@ impl LiteState {
     fn update_taskbar(&mut self) {
         if !self.cfg.show_taskbar_wnd {
             self.tb_renderer = None;
-            if self.last_tb_pos.take().is_some() {
-                unsafe { let _ = ShowWindow(self.tb_hwnd, SW_HIDE); }
-            }
+            hide_tb(self.tb_hwnd, &mut self.last_tb_pos);
             return;
         }
         let dpi = unsafe { GetDpiForWindow(self.tb_hwnd) }.max(96);
         if self.tb_renderer.is_none() {
             self.tb_renderer = Some(LiteRenderer::new(dpi));
         }
-        let Some((x, y)) = compute_taskbar_pos(self.tb_hwnd, &self.cfg, dpi) else {
-            if self.last_tb_pos.take().is_some() {
-                unsafe { let _ = ShowWindow(self.tb_hwnd, SW_HIDE); }
-            }
+        let Some((taskbar, x, y)) = compute_taskbar_pos(self.tb_hwnd, &self.cfg, dpi) else {
+            hide_tb(self.tb_hwnd, &mut self.last_tb_pos);
             return;
         };
         if let Some(r) = self.tb_renderer.as_mut() {
             r.set_dpi(dpi);
             r.render_taskbar(self.tb_hwnd, x, y, &self.cfg, &self.metrics.snapshot, self.tb_hovered, self.sys_dark);
         }
-        if self.last_tb_pos != Some((x, y)) {
-            self.last_tb_pos = Some((x, y));
-            unsafe {
-                let _ = SetWindowPos(self.tb_hwnd, Some(HWND_TOPMOST), x, y, 0, 0, SWP_NOACTIVATE | SWP_NOSIZE | SWP_SHOWWINDOW);
-            }
-        }
+        sync_tb_placement(self.tb_hwnd, taskbar, x, y, &mut self.last_tb_pos);
     }
 
     fn render(&mut self) {
@@ -564,7 +556,56 @@ impl LiteState {
     }
 }
 
-fn compute_taskbar_pos(hwnd: HWND, cfg: &Config, dpi: u32) -> Option<(i32, i32)> {
+fn is_behind(hwnd: HWND, other: HWND) -> bool {
+    let mut cur = hwnd;
+    for _ in 0..128 {
+        let Ok(prev) = (unsafe { GetWindow(cur, GW_HWNDPREV) }) else {
+            return false;
+        };
+        if prev.is_invalid() {
+            return false;
+        }
+        if prev == other {
+            return true;
+        }
+        cur = prev;
+    }
+    false
+}
+
+fn sync_tb_placement(hwnd: HWND, taskbar: HWND, x: i32, y: i32, last_pos: &mut Option<(i32, i32)>) {
+    unsafe {
+        let want_owner = taskbar.0 as isize;
+        if GetWindowLongPtrW(hwnd, GWLP_HWNDPARENT) != want_owner {
+            let _ = SetWindowLongPtrW(hwnd, GWLP_HWNDPARENT, want_owner);
+        }
+        let moved = *last_pos != Some((x, y));
+        let hidden = !IsWindowVisible(hwnd).as_bool();
+        let occluded = !hidden && is_behind(hwnd, taskbar);
+        if moved || hidden || occluded {
+            *last_pos = Some((x, y));
+            let flags = if moved {
+                SWP_NOACTIVATE | SWP_NOSIZE | SWP_SHOWWINDOW
+            } else {
+                SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW
+            };
+            let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), x, y, 0, 0, flags);
+        }
+    }
+}
+
+fn hide_tb(hwnd: HWND, last_pos: &mut Option<(i32, i32)>) {
+    if last_pos.take().is_some() {
+        unsafe {
+            let _ = ShowWindow(hwnd, SW_HIDE);
+            if GetWindowLongPtrW(hwnd, GWLP_HWNDPARENT) != 0 {
+                let _ = SetWindowLongPtrW(hwnd, GWLP_HWNDPARENT, 0);
+            }
+        }
+    }
+}
+
+fn compute_taskbar_pos(hwnd: HWND, cfg: &Config, dpi: u32) -> Option<(HWND, i32, i32)> {
     let taskbar = unsafe { FindWindowW(w!("Shell_TrayWnd"), None) }.ok()?;
     if taskbar.is_invalid() || !unsafe { IsWindowVisible(taskbar) }.as_bool() { return None; }
     let mut tb_rect = RECT::default();
@@ -597,7 +638,7 @@ fn compute_taskbar_pos(hwnd: HWND, cfg: &Config, dpi: u32) -> Option<(i32, i32)>
         }
         _ => tb_rect.right - (180.0 * scale) as i32,
     };
-    Some(((right_edge - win_w).max(tb_rect.left + gap), tb_rect.top + (tb_h - win_h) / 2))
+    Some((taskbar, (right_edge - win_w).max(tb_rect.left + gap), tb_rect.top + (tb_h - win_h) / 2))
 }
 
 fn compute_pos(hwnd: HWND, cfg: &Config, layout: LiteLayout, r: &LiteRenderer) -> (i32, i32) {
@@ -696,7 +737,11 @@ extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM
     let tb_msg = TB_CREATED_MSG.load(Ordering::Relaxed);
     if tb_msg != 0 && msg == tb_msg {
         STATE.with(|c| {
-            if let Ok(mut g) = c.try_borrow_mut() && let Some(st) = g.as_mut() { st.add_tray(); }
+            if let Ok(mut g) = c.try_borrow_mut() && let Some(st) = g.as_mut() {
+                st.add_tray();
+                st.last_tb_pos = None;
+                st.update_taskbar();
+            }
         });
         return LRESULT(0);
     }
