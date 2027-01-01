@@ -24,7 +24,7 @@ pub struct Rgb {
 }
 
 impl Rgb {
-    const fn hex(c: u32, a: u8) -> Self {
+    pub(crate) const fn hex(c: u32, a: u8) -> Self {
         Self {
             r: ((c >> 16) & 0xFF) as u8,
             g: ((c >> 8) & 0xFF) as u8,
@@ -166,22 +166,23 @@ impl LitePalette {
     }
 
     #[inline]
-    fn bar_color(self, pct: f32) -> Rgb {
+    pub(crate) fn bar_color(self, pct: f32) -> Rgb {
         if pct >= 90.0 { self.crit } else if pct >= 75.0 { self.warn } else { self.bar }
     }
     #[inline]
-    fn metric_color(self, pct: f32) -> Rgb {
+    pub(crate) fn metric_color(self, pct: f32) -> Rgb {
         if pct >= 90.0 { self.crit } else if pct >= 75.0 { self.warn } else { self.text }
     }
 }
 
-struct Dib {
-    hdc: HDC,
-    hbmp: HBITMAP,
+#[allow(dead_code)]
+pub(crate) struct Dib {
+    pub(crate) hdc: HDC,
+    pub(crate) hbmp: HBITMAP,
     old: HGDIOBJ,
     bits: *mut u32,
-    w: i32,
-    h: i32,
+    pub(crate) w: i32,
+    pub(crate) h: i32,
 }
 
 impl Dib {
@@ -216,7 +217,12 @@ impl Dib {
     }
 
     #[inline]
-    fn pixels_mut(&mut self) -> &mut [u32] {
+    pub(crate) fn pixels(&self) -> &[u32] {
+        unsafe { std::slice::from_raw_parts(self.bits, (self.w * self.h) as usize) }
+    }
+
+    #[inline]
+    pub(crate) fn pixels_mut(&mut self) -> &mut [u32] {
         unsafe { std::slice::from_raw_parts_mut(self.bits, (self.w * self.h) as usize) }
     }
 }
@@ -234,6 +240,8 @@ impl Drop for Dib {
 pub struct LiteRenderer {
     dpi: u32,
     dib: Option<Dib>,
+    bg_cache: Option<Dib>,
+    bg_key: u64,
     mask: Option<Dib>,
     font_val: HFONT,
     font_lbl: HFONT,
@@ -254,6 +262,7 @@ impl Drop for LiteRenderer {
     }
 }
 
+#[allow(dead_code)]
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum LiteLayout {
     CompactBar,
@@ -265,6 +274,8 @@ impl LiteRenderer {
         Self {
             dpi: dpi.max(96),
             dib: None,
+            bg_cache: None,
+            bg_key: 0,
             mask: None,
             font_val: HFONT::default(),
             font_lbl: HFONT::default(),
@@ -273,11 +284,45 @@ impl LiteRenderer {
         }
     }
 
+    #[allow(dead_code)]
+    pub(crate) fn dpi(&self) -> u32 { self.dpi }
+    #[allow(dead_code)]
+    pub(crate) fn last_key(&self) -> Option<u64> { self.last_key }
+    #[allow(dead_code)]
+    pub(crate) fn set_last_key(&mut self, k: Option<u64>) { self.last_key = k; }
+    #[allow(dead_code)]
+    pub(crate) fn bg_key(&self) -> u64 { self.bg_key }
+    #[allow(dead_code)]
+    pub(crate) fn set_bg_key(&mut self, k: u64) { self.bg_key = k; }
+    #[allow(dead_code)]
+    pub(crate) fn sync_fonts_public(&mut self, cfg: &Config) { self.sync_fonts(cfg); }
+    #[allow(dead_code)]
+    pub(crate) fn surfaces_and_fonts(&mut self) -> (Option<&mut Dib>, Option<&Dib>, Option<&mut Dib>, HFONT, HFONT) {
+        (self.dib.as_mut(), self.bg_cache.as_ref(), self.mask.as_mut(), self.font_val, self.font_lbl)
+    }
+    #[allow(dead_code)]
+    pub(crate) fn ensure_surfaces(&mut self, pw: i32, ph: i32) {
+        if self.dib.as_ref().is_none_or(|d| d.w != pw || d.h != ph) {
+            self.dib = Dib::new(pw, ph);
+        }
+        if self.bg_cache.as_ref().is_none_or(|d| d.w != pw || d.h != ph) {
+            self.bg_cache = Dib::new(pw, ph);
+            self.bg_key = 0;
+        }
+        if self.mask.as_ref().is_none_or(|d| d.w != pw || d.h != ph) {
+            self.mask = Dib::new(pw, ph);
+        }
+    }
+    #[allow(dead_code)]
+    pub(crate) fn bg_cache_mut(&mut self) -> Option<&mut Dib> { self.bg_cache.as_mut() }
+
     pub fn set_dpi(&mut self, dpi: u32) {
         let d = dpi.max(96);
         if self.dpi != d {
             self.dpi = d;
             self.dib = None;
+            self.bg_cache = None;
+            self.bg_key = 0;
             self.mask = None;
             self.last_key = None;
             self.font_key.1 = 0; // force font rebuild at new DPI
@@ -286,8 +331,10 @@ impl LiteRenderer {
 
     pub fn invalidate(&mut self) {
         self.last_key = None;
+        self.bg_key = 0;
     }
 
+    #[allow(dead_code)]
     pub fn logical_size(cfg: &Config, layout: LiteLayout) -> (f32, f32) {
         let size_scale = (cfg.font_size / 11.5).clamp(0.85, 1.45);
         let dec_extra = if cfg.show_unit {
@@ -321,6 +368,7 @@ impl LiteRenderer {
         }
     }
 
+    #[allow(dead_code)]
     pub fn pixel_size(&self, cfg: &Config, layout: LiteLayout) -> (i32, i32) {
         let s = self.dpi as f32 / 96.0;
         let (lw, lh) = Self::logical_size(cfg, layout);
@@ -608,6 +656,7 @@ impl LiteRenderer {
         self.last_key = Some(h);
     }
 
+    #[allow(dead_code)]
     pub fn render(
         &mut self,
         hwnd: HWND,
@@ -800,7 +849,7 @@ impl LiteRenderer {
 }
 
 #[inline]
-fn premul(c: Rgb, cov: f32) -> u32 {
+pub(crate) fn premul(c: Rgb, cov: f32) -> u32 {
     let a = ((c.a as f32 / 255.0) * cov).clamp(0.0, 1.0);
     let r = (c.r as f32 * a).round() as u32;
     let g = (c.g as f32 * a).round() as u32;
@@ -810,7 +859,7 @@ fn premul(c: Rgb, cov: f32) -> u32 {
 }
 
 #[inline]
-fn blend_over(dst: u32, src: Rgb, cov: f32) -> u32 {
+pub(crate) fn blend_over(dst: u32, src: Rgb, cov: f32) -> u32 {
     let sa = ((src.a as f32 / 255.0) * cov).clamp(0.0, 1.0);
     if sa <= 0.002 {
         return dst;
@@ -862,7 +911,7 @@ fn draw_rounded_pill(px: &mut [u32], w: i32, h: i32, r: f32, bg: Rgb, border: Rg
     }
 }
 
-fn draw_vline(px: &mut [u32], w: i32, h: i32, x: i32, y0: i32, y1: i32, col: Rgb) {
+pub(crate) fn draw_vline(px: &mut [u32], w: i32, h: i32, x: i32, y0: i32, y1: i32, col: Rgb) {
     if x < 0 || x >= w {
         return;
     }
@@ -872,7 +921,7 @@ fn draw_vline(px: &mut [u32], w: i32, h: i32, x: i32, y0: i32, y1: i32, col: Rgb
     }
 }
 
-fn draw_bar(px: &mut [u32], pw: i32, ph: i32, x: i32, y: i32, bw: i32, bh: i32, pct: f32, track: Rgb, fill: Rgb) {
+pub(crate) fn draw_bar(px: &mut [u32], pw: i32, ph: i32, x: i32, y: i32, bw: i32, bh: i32, pct: f32, track: Rgb, fill: Rgb) {
     let fw = ((bw as f32) * (pct / 100.0).clamp(0.0, 1.0)).round() as i32;
     for yy in y.max(0)..(y + bh).min(ph) {
         let row = (yy * pw) as usize;
@@ -883,7 +932,7 @@ fn draw_bar(px: &mut [u32], pw: i32, ph: i32, x: i32, y: i32, bw: i32, bh: i32, 
     }
 }
 
-fn draw_line_aa(px: &mut [u32], w: i32, h: i32, x0: f32, y0: f32, x1: f32, y1: f32, thick: f32, col: Rgb) {
+pub(crate) fn draw_line_aa(px: &mut [u32], w: i32, h: i32, x0: f32, y0: f32, x1: f32, y1: f32, thick: f32, col: Rgb) {
     let min_x = (x0.min(x1) - thick - 1.0).floor().max(0.0) as i32;
     let max_x = (x0.max(x1) + thick + 1.0).ceil().min((w - 1) as f32) as i32;
     let min_y = (y0.min(y1) - thick - 1.0).floor().max(0.0) as i32;
@@ -909,7 +958,7 @@ fn draw_line_aa(px: &mut [u32], w: i32, h: i32, x0: f32, y0: f32, x1: f32, y1: f
     }
 }
 
-fn draw_arrow(px: &mut [u32], w: i32, h: i32, cx: f32, cy: f32, down: bool, col: Rgb, s: f32) {
+pub(crate) fn draw_arrow(px: &mut [u32], w: i32, h: i32, cx: f32, cy: f32, down: bool, col: Rgb, s: f32) {
     let hh = 3.8 * s;
     let wing = 2.5 * s;
     let t = 1.35 * s;
@@ -923,7 +972,7 @@ fn draw_arrow(px: &mut [u32], w: i32, h: i32, cx: f32, cy: f32, down: bool, col:
     }
 }
 
-fn composite_text_mask(dst: &mut [u32], mask: &[u32], w: i32, x0: i32, y0: i32, x1: i32, y1: i32, col: Rgb) {
+pub(crate) fn composite_text_mask(dst: &mut [u32], mask: &[u32], w: i32, x0: i32, y0: i32, x1: i32, y1: i32, col: Rgb) {
     let h = (dst.len() as i32) / w;
     for y in y0.max(0)..y1.min(h) {
         let row = (y * w) as usize;
@@ -944,6 +993,7 @@ fn composite_text_mask(dst: &mut [u32], mask: &[u32], w: i32, x0: i32, y0: i32, 
     }
 }
 
+#[allow(dead_code)]
 fn compute_key(
     pos_x: i32,
     pos_y: i32,

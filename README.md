@@ -6,11 +6,11 @@
 
 **Ultra-lightweight, privacy-first Windows network speed, CPU, and RAM monitor written from scratch in pure Rust.**
 
-Pure Win32 GDI default (**~1.45 MB** Task Manager RAM) + optional Direct2D (15 skins) · **682 KB** single portable `.exe` · **Zero telemetry**
+Pure Win32 GDI default (**all 15 skins @ ~1.45–1.66 MB** Task Manager RAM) + optional Direct2D · **735 KB** single portable `.exe` · **Zero telemetry**
 
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011%20(x64)-0078D6?style=flat-square)](release/TrafficMonitor.exe)
 [![Language](https://img.shields.io/badge/Built%20with-Rust%20%2B%20Win32%20GDI%20%2F%20Direct2D-DEA584?style=flat-square)](Cargo.toml)
-[![Binary Size](https://img.shields.io/badge/Binary-682%20KB%20Portable-10B981?style=flat-square)](release/TrafficMonitor.exe)
+[![Binary Size](https://img.shields.io/badge/Binary-735%20KB%20Portable-10B981?style=flat-square)](release/TrafficMonitor.exe)
 [![Memory](https://img.shields.io/badge/Idle%20RAM-~1.45%20MB%20(GDI)-059669?style=flat-square)](#efficiency-comparison)
 [![Privacy](https://img.shields.io/badge/Telemetry-Zero%20Data%20Collection-2563EB?style=flat-square)](#privacy--security)
 [![License](https://img.shields.io/badge/License-MIT-64748B?style=flat-square)](LICENSE)
@@ -25,8 +25,8 @@ Two standalone executables are published in every release — **zero installatio
 
 | Edition | Download | Size | Idle RAM (Task Mgr) | Best For |
 | --- | --- | ---: | ---: | --- |
-| **Standard (`TrafficMonitor.exe`)** | **[Download](https://github.com/kumarjaikishan/TrafficMonitor/raw/main/release/TrafficMonitor.exe)** | **682 KB** | **~1.45 MB** (`GDI` default) / `~6.3 MB` (`Direct2D`) | Full left-sidebar Settings & Skins UI, all **15 Direct2D skins**, auto-updater |
-| **UltraLite (`TrafficMonitor-UltraLite.exe`)** | **[Download](https://github.com/kumarjaikishan/TrafficMonitor/raw/main/release/TrafficMonitor-UltraLite.exe)** | **441 KB** | **~1.21 MB** (Main + Taskbar + Tray) | Minimum possible RAM/DLL footprint (`26` DLLs, zero D2D/DWrite/WinHTTP/COM) |
+| **Standard (`TrafficMonitor.exe`)** | **[Download](https://github.com/kumarjaikishan/TrafficMonitor/raw/main/release/TrafficMonitor.exe)** | **735 KB** | **~1.45–1.66 MB** (`GDI`, all **15** skins!) / `~6.3 MB` (`Direct2D`) | Full left-sidebar Settings & Skins UI, all **15 skins natively on pure GDI** (no auto-switch to D2D), auto-updater |
+| **UltraLite (`TrafficMonitor-UltraLite.exe`)** | **[Download](https://github.com/kumarjaikishan/TrafficMonitor/raw/main/release/TrafficMonitor-UltraLite.exe)** | **442 KB** | **~1.21 MB** (Main + Taskbar + Tray) | Minimum possible RAM/DLL footprint (`26` DLLs, zero D2D/DWrite/WinHTTP/COM) |
 
 Grab either file directly above or from **[GitHub Releases](https://github.com/kumarjaikishan/TrafficMonitor/releases)**, then double-click to run.
 
@@ -37,8 +37,8 @@ Grab either file directly above or from **[GitHub Releases](https://github.com/k
 > ```
 > Compare against [`release/SHA256SUMS.txt`](release/SHA256SUMS.txt):
 > ```
-> 21ADD628DD482FB52F238429328CBF742BEC5409887E7C4880F5A28557CFEADB  TrafficMonitor.exe
-> 5910395C07C7A67AF046E19ACE3A412D92999A53228DF09FE94A291483254833  TrafficMonitor-UltraLite.exe
+> BBF2F369EAACDB1CA22FF2E8B0A11C9188C4CB27A0537F3EF749FACACDC03333  TrafficMonitor.exe
+> F81F16631F87347A863C6C000DA11E674ED11C6FB9077E7866463DE30C717348  TrafficMonitor-UltraLite.exe
 > ```
 
 > **Tip:** Launch directly into the Settings & Skins window anytime with:
@@ -145,7 +145,7 @@ Every skin is drawn procedurally in pure Rust using Direct2D/DirectWrite — zer
 
 - **Dual independent display modes** — Keep **both**, only the **Floating Main Window**, or only the **Taskbar Strip** (docked flush beside the Windows clock/Wi-Fi tray area)
 - **Independent CPU & RAM toggles** — Show CPU/RAM in the Main Window while hiding them in the Taskbar Strip (or vice versa)
-- **Dual rendering engine (`GDI (Lite)` default + `Direct2D`)** — Runs both Main Widget and Taskbar Strip at **`~1.45 MB`** in pure GDI by default; switch to `Direct2D` (or click any styled skin) for all 15 procedural Direct2D skins
+- **Dual rendering engine (`GDI (Lite)` default + optional `Direct2D`)** — **All 15 skins** run natively on pure GDI with cached static background layers at **`~1.45–1.66 MB`** RAM (never auto-switches to `Direct2D`!). Switch manually to `Direct2D` anytime in **Display & Units**
 - **Out-of-process Settings & Skins UI** — Left-sidebar Settings runs in a separate `--settings-ui` helper process with live sync; closing it immediately frees 100% of Direct2D + WinHTTP/TLS RAM
 - **`↓ / ↑ Arrows` or `DN / UP Text` labels** — Switch speed direction indicators anytime in **Display & Units** (applies to Main Widget, Taskbar Strip, and skins)
 - **Tight dynamic sizing** — Turning off CPU and/or RAM shrinks every skin cleanly (including `Warm Sakura`, `Soft Mint`, `Blossom Rose`, `Starlight Night`, `Neumorphic`, `Claymorphic`, and `Glassmorphic`) with zero wasted space
@@ -175,13 +175,13 @@ Every skin is drawn procedurally in pure Rust using Direct2D/DirectWrite — zer
 
 | Metric | **UltraLite** (`.exe`, Pure GDI) | **Standard** (`GDI` default) | **Standard** (`Direct2D` mode) | Classic C++/MFC 32-bit |
 | --- | --- | --- | --- | --- |
-| Executable size | **441 KB** | **682 KB** | **682 KB** | ~1.6 MB + `.NET` DLLs |
+| Executable size | **442 KB** | **735 KB** | **735 KB** | ~1.6 MB + `.NET` DLLs |
 | Loaded DLLs | **26** | **32** | 42 | — |
-| Idle Task Manager `Memory` | **~1.21 MB** (Main + Taskbar + Tray) | **~1.45 MB** (Main + Taskbar + Tray) | ~6.3 MB | ~2.0–3.0 MB (`~5.0 MB` w/ Settings) |
-| Idle `PrivateBytes` | **~1.72 MB** | **~2.00 MB** | ~10.0 MB | — |
+| Idle Task Manager `Memory` | **~1.21 MB** (Main + Taskbar + Tray) | **~1.45–1.66 MB** (all 15 skins + Taskbar) | ~6.3 MB | ~2.0–3.0 MB (`~5.0 MB` w/ Settings) |
+| Idle `PrivateBytes` | **~1.72 MB** | **~2.00–2.19 MB** | ~10.0 MB | — |
 | Idle CPU | **< 0.1%** | **< 0.1%** | < 0.4% | < 1% |
 | Auto-updater / network calls | **None (100% offline)** | Optional out-of-proc GitHub check | Optional | Optional |
-| UI / Skins | Compact & Dual-Row, 5 themes, Taskbar Strip, `DN/UP`, tray menu | Same + out-of-proc Settings UI | All **15** Direct2D skins | GDI / MFC + BMP skins |
+| UI / Skins | Compact & Dual-Row, 5 themes, Taskbar Strip, `DN/UP`, tray menu | All **15** skins natively on pure GDI + out-of-proc Settings UI | All **15** skins on Direct2D | GDI / MFC + BMP skins |
 
 > **Note:** On Windows, `Task Manager` / `WorkingSet64` also counts shared OS DLL pages (`d2d1.dll`, `dwrite.dll`, font caches) mapped by Windows across processes; private committed memory for the running widget alone is ~6 MB.
 

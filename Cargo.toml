@@ -1,6 +1,6 @@
 [package]
 name = "traffic-monitor"
-version = "0.1.4"
+version = "0.1.5"
 edition = "2024"
 description = "TrafficMonitor by webnex labs — ultra-lightweight native Windows network, CPU, and RAM monitor (pure GDI ~1.45 MB default + optional Direct2D 15 skins)"
 

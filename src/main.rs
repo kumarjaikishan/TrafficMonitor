@@ -6,6 +6,7 @@ mod config;
 mod fullscreen;
 mod gallery;
 mod lite_renderer;
+mod lite_skins;
 mod metrics;
 mod renderer;
 mod settings_proc;

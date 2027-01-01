@@ -1401,28 +1401,18 @@ impl Renderer {
         let peak = s.peak_bps();
 
         unsafe {
-            // Top speed readout row
-            let (ld, lu) = if cfg.use_text_labels { ("DN", "UP") } else { ("", "") };
+            // Top speed readout row (peak label tucked cleanly inside graph top-right)
             if cfg.use_text_labels {
                 self.draw_tabular_text("DN", &self.fmt_micro, rect(pad, 3.0, pad + 22.0, 22.0), brush, p.down_accent)?;
-                self.draw_tabular_text(&format_speed_cfg(s.down_bps, cfg), &self.fmt_val_left, rect(pad + 20.0, 3.0, pad + 90.0, 22.0), brush, p.text_primary)?;
-                self.draw_tabular_text("UP", &self.fmt_micro, rect(pad + 88.0, 3.0, pad + 110.0, 22.0), brush, p.up_accent)?;
-                self.draw_tabular_text(&format_speed_cfg(s.up_bps, cfg), &self.fmt_val_left, rect(pad + 108.0, 3.0, log_w - 54.0, 22.0), brush, p.text_primary)?;
+                self.draw_tabular_text(&format_speed_cfg(s.down_bps, cfg), &self.fmt_val_left, rect(pad + 20.0, 3.0, log_w * 0.5, 22.0), brush, p.text_primary)?;
+                self.draw_tabular_text("UP", &self.fmt_micro, rect(log_w * 0.5 + 2.0, 3.0, log_w * 0.5 + 24.0, 22.0), brush, p.up_accent)?;
+                self.draw_tabular_text(&format_speed_cfg(s.up_bps, cfg), &self.fmt_val_left, rect(log_w * 0.5 + 22.0, 3.0, log_w - pad, 22.0), brush, p.text_primary)?;
             } else {
                 self.draw_arrow(brush, pad + 4.0, 12.5, true, p.down_accent);
-                self.draw_tabular_text(&format_speed_cfg(s.down_bps, cfg), &self.fmt_val_left, rect(pad + 12.0, 3.0, pad + 88.0, 22.0), brush, p.text_primary)?;
-                self.draw_arrow(brush, pad + 90.0, 12.5, false, p.up_accent);
-                self.draw_tabular_text(&format_speed_cfg(s.up_bps, cfg), &self.fmt_val_left, rect(pad + 98.0, 3.0, log_w - 56.0, 22.0), brush, p.text_primary)?;
+                self.draw_tabular_text(&format_speed_cfg(s.down_bps, cfg), &self.fmt_val_left, rect(pad + 12.0, 3.0, log_w * 0.5, 22.0), brush, p.text_primary)?;
+                self.draw_arrow(brush, log_w * 0.5 + 6.0, 12.5, false, p.up_accent);
+                self.draw_tabular_text(&format_speed_cfg(s.up_bps, cfg), &self.fmt_val_left, rect(log_w * 0.5 + 14.0, 3.0, log_w - pad, 22.0), brush, p.text_primary)?;
             }
-            let _ = (ld, lu);
-
-            self.draw_tabular_text(
-                &format_speed_cfg(peak, cfg),
-                &self.fmt_micro_right,
-                rect(log_w - 64.0, 3.0, log_w - pad, 22.0),
-                brush,
-                p.text_muted,
-            )?;
 
             // Graph area
             let g_left = pad;
@@ -1438,6 +1428,13 @@ impl Renderer {
 
             self.draw_sparkline(brush, s, peak, g_left, g_top + 1.0, g_right, g_bot, true, p)?;
             self.draw_sparkline(brush, s, peak, g_left, g_top + 1.0, g_right, g_bot, false, p)?;
+            self.draw_tabular_text(
+                &format_speed_cfg(peak, cfg),
+                &self.fmt_micro_right,
+                rect(g_right - 72.0, g_top + 1.0, g_right - 2.0, g_top + 13.0),
+                brush,
+                p.text_muted,
+            )?;
 
             // Bottom stats strip
             if has_footer {
@@ -2816,9 +2813,9 @@ impl Renderer {
                 0 => (
                     "Skins",
                     if cfg.render_mode == crate::config::RenderMode::Gdi {
-                        "GDI (Lite) active — clicking any styled skin switches to Direct2D automatically"
+                        "GDI (Lite) active — all 15 skins run natively on pure GDI (~1.5 MB RAM)"
                     } else {
-                        "15 procedural Direct2D skins with live CPU, RAM & network speed previews"
+                        "Direct2D active — all 15 skins with live CPU, RAM & network speed previews"
                     },
                 ),
                 1 => ("Display & Units", "Format network speeds, decimals, metrics, and window behavior"),
@@ -2832,8 +2829,8 @@ impl Renderer {
 
             match tab {
                 0 => {
-                    // Always preview full layout (CPU + RAM + Auto unit) on Skins gallery cards
-                    // so users can see every skin's real bars, gauges, and live speed values!
+                    // Always preview full layout (CPU + RAM) on Skins gallery cards using 100% REAL
+                    // live CPU, RAM, and network speed values (never fake fallback speeds).
                     let mut preview_cfg = cfg.clone();
                     preview_cfg.show_cpu = true;
                     preview_cfg.show_ram = true;
@@ -2843,11 +2840,7 @@ impl Renderer {
                     {
                         preview_cfg.units = crate::config::UnitMode::Auto;
                     }
-                    let mut preview_snap = snapshot.clone();
-                    if preview_snap.down_bps < 10.0 && preview_snap.up_bps < 10.0 {
-                        preview_snap.down_bps = 1_480_000.0;
-                        preview_snap.up_bps = 342_000.0;
-                    }
+                    let preview_snap = snapshot;
 
                     // 3 × 5 Skin Gallery Grid (15 crisp live previews)
                     let gap = 10.0_f32;
@@ -2882,7 +2875,7 @@ impl Renderer {
                         let mut prev_xform = windows_numerics::Matrix3x2::identity();
                         self.dc_target.GetTransform(&mut prev_xform);
                         self.dc_target.SetTransform(&windows_numerics::Matrix3x2 { m11: fit, m12: 0.0, m21: 0.0, m22: fit, m31: ox, m32: oy });
-                        self.draw_skin_at(&brush, skin, sw, sh, &preview_cfg, &preview_snap, &preview_palette, preview_palette.surface, preview_palette.border)?;
+                        self.draw_skin_at(&brush, skin, sw, sh, &preview_cfg, preview_snap, &preview_palette, preview_palette.surface, preview_palette.border)?;
                         self.dc_target.SetTransform(&prev_xform);
 
                         self.draw_tabular_text(skin.label(), &self.ui_micro, rect(x + 11.0, y + card_h - 23.0, x + card_w - 10.0, y + card_h - 9.0), &brush, if active { accent } else { text_hi })?;

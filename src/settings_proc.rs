@@ -175,11 +175,6 @@ fn on_action(action: GalleryAction) {
                 GalleryAction::SwitchTab(_) => return,
                 GalleryAction::SelectSkin(s) => {
                     h.cfg.skin = s;
-                    // Styled Direct2D skins automatically enable Direct2D rendering so the
-                    // live desktop widget always reflects the skin the user clicked!
-                    if !matches!(s, crate::config::SkinKind::CompactBar | crate::config::SkinKind::MinimalNet | crate::config::SkinKind::DualRow) {
-                        h.cfg.render_mode = RenderMode::Direct2d;
-                    }
                 }
                 GalleryAction::SelectColor(col) => h.cfg.color_style = col,
                 GalleryAction::SelectTheme(t) => h.cfg.theme = t,

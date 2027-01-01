@@ -1,7 +1,8 @@
 use crate::autostart;
-use crate::config::{Config, DockCorner, RenderMode, SkinKind};
+use crate::config::{Config, DockCorner, RenderMode};
 use crate::fullscreen::is_fullscreen_on_widget_monitor;
-use crate::lite_renderer::{LiteLayout, LiteRenderer, create_lite_tray_icon};
+use crate::lite_renderer::{LiteRenderer, create_lite_tray_icon};
+use crate::lite_skins;
 use crate::metrics::{MetricsCollector, format_bytes, format_speed_cfg};
 use crate::renderer::{Renderer, create_tray_icon, pixel_size};
 use crate::taskbar;
@@ -111,31 +112,11 @@ fn spawn_settings_ui() {
     }
 }
 
-fn lite_layout(cfg: &Config) -> LiteLayout {
-    if cfg.skin == SkinKind::DualRow {
-        LiteLayout::DualRow
-    } else {
-        LiteLayout::CompactBar
-    }
-}
-
-fn ensure_gdi_cfg(cfg: &Config) -> Config {
-    if cfg.skin == SkinKind::MinimalNet {
-        let mut c = cfg.clone();
-        c.show_cpu = false;
-        c.show_ram = false;
-        c
-    } else {
-        cfg.clone()
-    }
-}
-
 fn current_pixel_size(cfg: &Config, dpi: u32) -> (i32, i32) {
     match cfg.render_mode {
         RenderMode::Gdi => {
             let s = dpi as f32 / 96.0;
-            let gcfg = ensure_gdi_cfg(cfg);
-            let (lw, lh) = LiteRenderer::logical_size(&gcfg, lite_layout(cfg));
+            let (lw, lh) = lite_skins::skin_logical_size(cfg);
             ((lw * s).ceil().max(1.0) as i32, (lh * s).ceil().max(1.0) as i32)
         }
         RenderMode::Direct2d => pixel_size(cfg, dpi),
@@ -520,13 +501,12 @@ impl AppState {
         match self.cfg.render_mode {
             RenderMode::Gdi => {
                 if let Some(r) = self.gdi_renderer.as_mut() {
-                    let gcfg = ensure_gdi_cfg(&self.cfg);
-                    r.render(
+                    lite_skins::render_gdi_skin(
+                        r,
                         self.hwnd,
                         self.pos_x,
                         self.pos_y,
-                        &gcfg,
-                        lite_layout(&self.cfg),
+                        &self.cfg,
                         &self.metrics.snapshot,
                         self.hovered,
                         self.system_dark,
