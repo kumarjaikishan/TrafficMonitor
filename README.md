@@ -19,21 +19,26 @@ Pure Win32 GDI default (**~1.45 MB** Task Manager RAM) + optional Direct2D (15 s
 
 ---
 
-## Download & Run (Portable — No Installer)
+## Download & Run (Portable — Choose Your Edition)
 
-Anyone can run **TrafficMonitor by webnex labs** immediately with zero installation or admin rights:
+Two standalone executables are published in every release — **zero installation, zero DLLs, zero admin rights**:
 
-1. Download **[`release/TrafficMonitor.exe`](https://github.com/kumarjaikishan/TrafficMonitor/raw/main/release/TrafficMonitor.exe)** (682 KB standalone executable — no DLLs required), or grab the latest build from **[GitHub Releases](https://github.com/kumarjaikishan/TrafficMonitor/releases)**.
-2. Double-click `TrafficMonitor.exe` — the **Floating Main Window** opens immediately above the taskbar in ultra-light **`GDI (Lite)`** mode (`~1.45 MB` RAM) with the system tray icon.
-3. Right-click the widget, taskbar strip, or tray icon and click **`Settings & Skins…`** to configure skins (auto-switches to `Direct2D` for styled skins), `GDI / Direct2D` rendering, `↓ / ↑` or `DN / UP` labels, themes, taskbar strip, units, decimals, fonts, and updates.
+| Edition | Download | Size | Idle RAM (Task Mgr) | Best For |
+| --- | --- | ---: | ---: | --- |
+| **Standard (`TrafficMonitor.exe`)** | **[Download](https://github.com/kumarjaikishan/TrafficMonitor/raw/main/release/TrafficMonitor.exe)** | **682 KB** | **~1.45 MB** (`GDI` default) / `~6.3 MB` (`Direct2D`) | Full left-sidebar Settings & Skins UI, all **15 Direct2D skins**, auto-updater |
+| **UltraLite (`TrafficMonitor-UltraLite.exe`)** | **[Download](https://github.com/kumarjaikishan/TrafficMonitor/raw/main/release/TrafficMonitor-UltraLite.exe)** | **441 KB** | **~1.21 MB** (Main + Taskbar + Tray) | Minimum possible RAM/DLL footprint (`26` DLLs, zero D2D/DWrite/WinHTTP/COM) |
+
+Grab either file directly above or from **[GitHub Releases](https://github.com/kumarjaikishan/TrafficMonitor/releases)**, then double-click to run.
 
 > **Verify integrity (optional):**
 > ```powershell
 > Get-FileHash .\TrafficMonitor.exe -Algorithm SHA256
+> Get-FileHash .\TrafficMonitor-UltraLite.exe -Algorithm SHA256
 > ```
 > Compare against [`release/SHA256SUMS.txt`](release/SHA256SUMS.txt):
 > ```
-> E067A283797C600C8168B557200F6875AAC934585F4792312D344D30251977E7  TrafficMonitor.exe
+> 21ADD628DD482FB52F238429328CBF742BEC5409887E7C4880F5A28557CFEADB  TrafficMonitor.exe
+> 5910395C07C7A67AF046E19ACE3A412D92999A53228DF09FE94A291483254833  TrafficMonitor-UltraLite.exe
 > ```
 
 > **Tip:** Launch directly into the Settings & Skins window anytime with:
@@ -168,15 +173,15 @@ Every skin is drawn procedurally in pure Rust using Direct2D/DirectWrite — zer
 
 ## Efficiency Comparison
 
-| Metric | TrafficMonitor by webnex labs (`GDI` default) | TrafficMonitor (`Direct2D` mode) | Classic C++/MFC 32-bit |
-| --- | --- | --- | --- |
-| Executable size | **682 KB** (single `.exe`) | **682 KB** (same `.exe`) | ~1.6 MB + `.NET` DLLs |
-| Runtime dependencies | **None** | **None** | `.NET Framework` (for hardware sensors) |
-| Idle Task Manager `Memory` (`WorkingSetPrivate`) | **~1.45 MB** (Main + Taskbar + Tray) | **~6.3 MB** | ~2.0–3.0 MB (`~5.0 MB` w/ Settings) |
-| Idle `PrivateBytes` | **~2.0 MB** | ~10.0 MB | — |
-| Idle CPU | **< 0.1%** (dirty-check render skip) | < 0.4% | < 1% |
-| Telemetry / tracking | **Zero** (optional out-of-proc GitHub update check) | Zero | Optional update check |
-| UI rendering | Pure Win32 GDI + SDF anti-aliased pill | Direct2D + DirectWrite (15 skins) | GDI / MFC + BMP skins |
+| Metric | **UltraLite** (`.exe`, Pure GDI) | **Standard** (`GDI` default) | **Standard** (`Direct2D` mode) | Classic C++/MFC 32-bit |
+| --- | --- | --- | --- | --- |
+| Executable size | **441 KB** | **682 KB** | **682 KB** | ~1.6 MB + `.NET` DLLs |
+| Loaded DLLs | **26** | **32** | 42 | — |
+| Idle Task Manager `Memory` | **~1.21 MB** (Main + Taskbar + Tray) | **~1.45 MB** (Main + Taskbar + Tray) | ~6.3 MB | ~2.0–3.0 MB (`~5.0 MB` w/ Settings) |
+| Idle `PrivateBytes` | **~1.72 MB** | **~2.00 MB** | ~10.0 MB | — |
+| Idle CPU | **< 0.1%** | **< 0.1%** | < 0.4% | < 1% |
+| Auto-updater / network calls | **None (100% offline)** | Optional out-of-proc GitHub check | Optional | Optional |
+| UI / Skins | Compact & Dual-Row, 5 themes, Taskbar Strip, `DN/UP`, tray menu | Same + out-of-proc Settings UI | All **15** Direct2D skins | GDI / MFC + BMP skins |
 
 > **Note:** On Windows, `Task Manager` / `WorkingSet64` also counts shared OS DLL pages (`d2d1.dll`, `dwrite.dll`, font caches) mapped by Windows across processes; private committed memory for the running widget alone is ~6 MB.
 

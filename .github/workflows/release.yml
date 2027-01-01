@@ -19,16 +19,18 @@ jobs:
       - name: Install stable Rust (MSVC)
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Build release binary
-        run: cargo build --release --locked
+      - name: Build release binaries
+        run: cargo build --release --locked --bins
 
-      - name: Stage release artifact and SHA-256 checksum
+      - name: Stage release artifacts and SHA-256 checksums
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path dist | Out-Null
           Copy-Item "target\release\TrafficMonitor.exe" "dist\TrafficMonitor.exe"
-          $hash = (Get-FileHash "dist\TrafficMonitor.exe" -Algorithm SHA256).Hash
-          "$hash  TrafficMonitor.exe" | Set-Content "dist\SHA256SUMS.txt"
+          Copy-Item "target\release\TrafficMonitor-UltraLite.exe" "dist\TrafficMonitor-UltraLite.exe"
+          $h1 = (Get-FileHash "dist\TrafficMonitor.exe" -Algorithm SHA256).Hash
+          $h2 = (Get-FileHash "dist\TrafficMonitor-UltraLite.exe" -Algorithm SHA256).Hash
+          @("$h1  TrafficMonitor.exe", "$h2  TrafficMonitor-UltraLite.exe") | Set-Content "dist\SHA256SUMS.txt"
 
       - name: Upload build artifact
         uses: actions/upload-artifact@v4
@@ -42,5 +44,6 @@ jobs:
         with:
           files: |
             dist/TrafficMonitor.exe
+            dist/TrafficMonitor-UltraLite.exe
             dist/SHA256SUMS.txt
           generate_release_notes: true
