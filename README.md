@@ -6,11 +6,12 @@
 
 **Ultra-lightweight, privacy-first Windows network speed, CPU, and RAM monitor written from scratch in pure Rust.**
 
-Native Win32 + Direct2D/DirectWrite · **640 KB** single portable `.exe` · **Zero telemetry** · **No .NET / No WebView / No kernel drivers**
+Pure Win32 GDI default (**~1.45 MB** Task Manager RAM) + optional Direct2D (15 skins) · **682 KB** single portable `.exe` · **Zero telemetry**
 
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011%20(x64)-0078D6?style=flat-square)](release/TrafficMonitor.exe)
-[![Language](https://img.shields.io/badge/Built%20with-Rust%20%2B%20Win32%20%2F%20Direct2D-DEA584?style=flat-square)](Cargo.toml)
-[![Binary Size](https://img.shields.io/badge/Binary-640%20KB%20Portable-10B981?style=flat-square)](release/TrafficMonitor.exe)
+[![Language](https://img.shields.io/badge/Built%20with-Rust%20%2B%20Win32%20GDI%20%2F%20Direct2D-DEA584?style=flat-square)](Cargo.toml)
+[![Binary Size](https://img.shields.io/badge/Binary-682%20KB%20Portable-10B981?style=flat-square)](release/TrafficMonitor.exe)
+[![Memory](https://img.shields.io/badge/Idle%20RAM-~1.45%20MB%20(GDI)-059669?style=flat-square)](#efficiency-comparison)
 [![Privacy](https://img.shields.io/badge/Telemetry-Zero%20Data%20Collection-2563EB?style=flat-square)](#privacy--security)
 [![License](https://img.shields.io/badge/License-MIT-64748B?style=flat-square)](LICENSE)
 
@@ -22,9 +23,9 @@ Native Win32 + Direct2D/DirectWrite · **640 KB** single portable `.exe` · **Ze
 
 Anyone can run **TrafficMonitor by webnex labs** immediately with zero installation or admin rights:
 
-1. Download **[`release/TrafficMonitor.exe`](https://github.com/kumarjaikishan/TrafficMonitor/raw/main/release/TrafficMonitor.exe)** (640 KB standalone executable — no DLLs required), or grab the latest build from **[GitHub Releases](https://github.com/kumarjaikishan/TrafficMonitor/releases)**.
-2. Double-click `TrafficMonitor.exe` — the **Floating Main Window** opens immediately above the taskbar (with the system tray icon).
-3. Right-click the widget, taskbar strip, or tray icon and click **`Settings & Skins…`** to configure all skins, themes, taskbar strip, units, decimals, fonts, and updates.
+1. Download **[`release/TrafficMonitor.exe`](https://github.com/kumarjaikishan/TrafficMonitor/raw/main/release/TrafficMonitor.exe)** (682 KB standalone executable — no DLLs required), or grab the latest build from **[GitHub Releases](https://github.com/kumarjaikishan/TrafficMonitor/releases)**.
+2. Double-click `TrafficMonitor.exe` — the **Floating Main Window** opens immediately above the taskbar in ultra-light **`GDI (Lite)`** mode (`~1.45 MB` RAM) with the system tray icon.
+3. Right-click the widget, taskbar strip, or tray icon and click **`Settings & Skins…`** to configure skins (auto-switches to `Direct2D` for styled skins), `GDI / Direct2D` rendering, `↓ / ↑` or `DN / UP` labels, themes, taskbar strip, units, decimals, fonts, and updates.
 
 > **Verify integrity (optional):**
 > ```powershell
@@ -32,7 +33,7 @@ Anyone can run **TrafficMonitor by webnex labs** immediately with zero installat
 > ```
 > Compare against [`release/SHA256SUMS.txt`](release/SHA256SUMS.txt):
 > ```
-> 55492AD86EF6CC6B8E1B77B5804117F72041CF92BAF9407B9B521540B956C229  TrafficMonitor.exe
+> E067A283797C600C8168B557200F6875AAC934585F4792312D344D30251977E7  TrafficMonitor.exe
 > ```
 
 > **Tip:** Launch directly into the Settings & Skins window anytime with:
@@ -58,8 +59,13 @@ This project was rewritten from scratch in **English, auditable Rust** specifica
 
 ## Screenshots
 
-### Floating Taskbar-Companion Bar
-Compact horizontal bar rendered with Direct2D/DirectWrite tabular numerals (`tnum`), crisp vector arrows, and semantic load indicators (neutral → amber ≥ 75% → rose ≥ 90%):
+### Ultra-Light `GDI (Lite)` Mode (Default — ~1.45 MB RAM)
+Pure Win32 GDI with anti-aliased SDF rounded pills, crisp vector arrows (or `DN / UP` text), semantic load indicators (neutral → amber ≥ 75% → rose ≥ 90%), and full Taskbar Strip support — zero Direct2D/WARP overhead at idle:
+
+![GDI Lite Widget](screenshots/gdi_widget.png)
+
+### Floating Taskbar-Companion Bar (`Direct2D` Mode)
+Optional Direct2D/DirectWrite mode unlocks all **15 built-in procedural skins** with tabular numerals (`tnum`), soft shadows, frosted glass, live graphs, and floral illustrations:
 
 ![Floating Bar](screenshots/floating_bar.png)
 
@@ -83,8 +89,8 @@ Live Windows 11 taskbar preview with **Background (`None` / `Hover Only` / `Fros
 
 ![Taskbar Strip Settings](screenshots/settings_taskbar.png)
 
-### Display & Unit Settings
-Independent toggles to run **both**, **only the Floating Main Window**, or **only the Taskbar Strip (near clock / Wi-Fi)** — with separate **CPU / RAM** toggles for each, **Bytes vs. Bits**, **0–3 decimal places**, short units, refresh rate, opacity, fullscreen auto-hide, and startup toggle:
+### Display, Rendering & Units Settings (`GDI / Direct2D` + `DN / UP` Labels)
+Switch between **`GDI (Lite)`** (`~1.45 MB`) and **`Direct2D`** (`~6 MB`), toggle **`↓ / ↑ Arrows`** vs. **`DN / UP Text`**, control **Bytes vs. Bits**, **0–3 decimal places**, short units, CPU/RAM toggles (all skins compact tightly when hidden!), refresh rate, opacity, fullscreen auto-hide, and startup:
 
 ![Display & Units Settings](screenshots/settings_display.png)
 
@@ -134,6 +140,10 @@ Every skin is drawn procedurally in pure Rust using Direct2D/DirectWrite — zer
 
 - **Dual independent display modes** — Keep **both**, only the **Floating Main Window**, or only the **Taskbar Strip** (docked flush beside the Windows clock/Wi-Fi tray area)
 - **Independent CPU & RAM toggles** — Show CPU/RAM in the Main Window while hiding them in the Taskbar Strip (or vice versa)
+- **Dual rendering engine (`GDI (Lite)` default + `Direct2D`)** — Runs both Main Widget and Taskbar Strip at **`~1.45 MB`** in pure GDI by default; switch to `Direct2D` (or click any styled skin) for all 15 procedural Direct2D skins
+- **Out-of-process Settings & Skins UI** — Left-sidebar Settings runs in a separate `--settings-ui` helper process with live sync; closing it immediately frees 100% of Direct2D + WinHTTP/TLS RAM
+- **`↓ / ↑ Arrows` or `DN / UP Text` labels** — Switch speed direction indicators anytime in **Display & Units** (applies to Main Widget, Taskbar Strip, and skins)
+- **Tight dynamic sizing** — Turning off CPU and/or RAM shrinks every skin cleanly (including `Warm Sakura`, `Soft Mint`, `Blossom Rose`, `Starlight Night`, `Neumorphic`, `Claymorphic`, and `Glassmorphic`) with zero wasted space
 - **Full speed formatting control** — `Auto / KB / MB` scale, `Bytes (B/s)` vs. `Bits (bps)`, **0–3 decimal places**, `Show Unit`, `Short Unit (K/M/G)`, `Space Before Unit`, and `Swap ↑ / ↓`
 - **Live typography customization** — Font family picker (enumerates installed Windows fonts), size stepper (`8.5`–`18.0 pt`), weights (`Regular` / `Medium` / `SemiBold` / `Bold`), and `Italic`
 - **Smart desktop integration** — Per-Monitor DPI v2 aware, magnetic work-area edge snapping, position lock, fullscreen auto-hide (multi-monitor safe), single-instance wake, and automatic tray recovery on `explorer.exe` restart (`TaskbarCreated`)
@@ -158,14 +168,15 @@ Every skin is drawn procedurally in pure Rust using Direct2D/DirectWrite — zer
 
 ## Efficiency Comparison
 
-| Metric | TrafficMonitor by webnex labs (Rust) | Classic C++/MFC Standard |
-| --- | --- | --- |
-| Executable size | **640 KB** (single `.exe`) | ~1.6 MB + `.NET` DLLs |
-| Runtime dependencies | **None** | `.NET Framework` (for hardware sensors) |
-| Idle private RAM | **~6 MB** (widget only) | ~5–15 MB Lite / higher with `.NET` |
-| Idle CPU | **< 0.1%** | < 1% |
-| Telemetry / tracking | **Zero** (optional GitHub update check) | Optional update check |
-| UI rendering | Native Direct2D + DirectWrite | GDI / MFC + BMP skins |
+| Metric | TrafficMonitor by webnex labs (`GDI` default) | TrafficMonitor (`Direct2D` mode) | Classic C++/MFC 32-bit |
+| --- | --- | --- | --- |
+| Executable size | **682 KB** (single `.exe`) | **682 KB** (same `.exe`) | ~1.6 MB + `.NET` DLLs |
+| Runtime dependencies | **None** | **None** | `.NET Framework` (for hardware sensors) |
+| Idle Task Manager `Memory` (`WorkingSetPrivate`) | **~1.45 MB** (Main + Taskbar + Tray) | **~6.3 MB** | ~2.0–3.0 MB (`~5.0 MB` w/ Settings) |
+| Idle `PrivateBytes` | **~2.0 MB** | ~10.0 MB | — |
+| Idle CPU | **< 0.1%** (dirty-check render skip) | < 0.4% | < 1% |
+| Telemetry / tracking | **Zero** (optional out-of-proc GitHub update check) | Zero | Optional update check |
+| UI rendering | Pure Win32 GDI + SDF anti-aliased pill | Direct2D + DirectWrite (15 skins) | GDI / MFC + BMP skins |
 
 > **Note:** On Windows, `Task Manager` / `WorkingSet64` also counts shared OS DLL pages (`d2d1.dll`, `dwrite.dll`, font caches) mapped by Windows across processes; private committed memory for the running widget alone is ~6 MB.
 

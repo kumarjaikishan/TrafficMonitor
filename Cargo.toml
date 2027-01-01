@@ -1,8 +1,8 @@
 [package]
 name = "traffic-monitor"
-version = "0.1.2"
+version = "0.1.3"
 edition = "2024"
-description = "TrafficMonitor by webnex labs — lightweight native Windows network, CPU, and RAM monitor built with Rust, Win32, and Direct2D/DirectWrite"
+description = "TrafficMonitor by webnex labs — ultra-lightweight native Windows network, CPU, and RAM monitor (pure GDI ~1.45 MB default + optional Direct2D 15 skins)"
 
 [[bin]]
 name = "TrafficMonitor"

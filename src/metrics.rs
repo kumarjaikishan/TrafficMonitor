@@ -152,8 +152,9 @@ impl MetricsCollector {
         // RAM
         let (ram_pct, ram_used_gb, ram_total_gb) = read_memory();
 
-        // Network
-        let adapters = list_active_adapters();
+        // Network (reuse Vec buffer to avoid per-tick allocation churn)
+        let mut adapters = std::mem::take(&mut self.snapshot.adapters);
+        list_active_adapters_into(&mut adapters);
         let (rx_total, tx_total, active_name) = aggregate_counters(&adapters, selected_luid);
 
         let selection_changed = self.prev_luid != selected_luid;
@@ -270,14 +271,14 @@ fn utf16_array_to_string(buf: &[u16]) -> String {
     String::from_utf16_lossy(&buf[..len])
 }
 
-pub fn list_active_adapters() -> Vec<AdapterInfo> {
+pub fn list_active_adapters_into(result: &mut Vec<AdapterInfo>) {
+    result.clear();
     let mut table_ptr: *mut MIB_IF_TABLE2 = std::ptr::null_mut();
     let err = unsafe { GetIfTable2(&mut table_ptr) };
     if err != NO_ERROR || table_ptr.is_null() {
-        return Vec::new();
+        return;
     }
 
-    let mut result = Vec::new();
     unsafe {
         let table = &*table_ptr;
         let rows: &[MIB_IF_ROW2] =
@@ -297,22 +298,20 @@ pub fn list_active_adapters() -> Vec<AdapterInfo> {
             }
             let is_hardware = (flags & 0x01) != 0;
 
-            let name = utf16_array_to_string(&row.Alias);
-            let description = utf16_array_to_string(&row.Description);
-            let luid = row.InterfaceLuid.Value;
-
             // Skip empty-name virtual stubs with no traffic unless hardware.
             if !is_hardware && row.InOctets == 0 && row.OutOctets == 0 {
                 continue;
             }
 
+            let mut name = utf16_array_to_string(&row.Alias);
+            if name.is_empty() {
+                name = utf16_array_to_string(&row.Description);
+            }
+            let luid = row.InterfaceLuid.Value;
+
             result.push(AdapterInfo {
                 luid,
-                name: if name.is_empty() {
-                    description
-                } else {
-                    name
-                },
+                name,
                 is_hardware,
                 rx_bytes: row.InOctets,
                 tx_bytes: row.OutOctets,
@@ -323,7 +322,6 @@ pub fn list_active_adapters() -> Vec<AdapterInfo> {
 
     // Sort hardware adapters first, then by name.
     result.sort_by(|a, b| b.is_hardware.cmp(&a.is_hardware).then_with(|| a.name.cmp(&b.name)));
-    result
 }
 
 fn aggregate_counters(adapters: &[AdapterInfo], selected_luid: Option<u64>) -> (u64, u64, String) {

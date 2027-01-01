@@ -2,7 +2,6 @@ use crate::config::Config;
 use crate::fullscreen::is_fullscreen_on_widget_monitor;
 use crate::metrics::Snapshot;
 use crate::renderer::Renderer;
-use crate::theme::system_uses_dark_theme;
 use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow};
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
@@ -15,10 +14,12 @@ use windows::core::w;
 /// Computes the exact position for the taskbar speed strip directly inside the
 /// Windows taskbar band, immediately left of the system tray chevron / Wi-Fi / clock.
 /// Returns `None` if the taskbar is hidden (e.g. auto-hide or fullscreen).
-pub fn compute_taskbar_position(
+pub fn compute_taskbar_position_for(
     hwnd: HWND,
     cfg: &Config,
     dpi: u32,
+    lw: f32,
+    lh: f32,
 ) -> Option<(i32, i32)> {
     let taskbar = unsafe { FindWindowW(w!("Shell_TrayWnd"), None) }.ok()?;
     if taskbar.is_invalid() || !unsafe { IsWindowVisible(taskbar) }.as_bool() {
@@ -52,7 +53,6 @@ pub fn compute_taskbar_position(
     }
 
     let scale = dpi as f32 / 96.0;
-    let (lw, lh) = Renderer::taskbar_logical_size(cfg);
     let win_w = (lw * scale).ceil() as i32;
     let win_h = (lh * scale).ceil() as i32;
     let gap = (cfg.taskbar_gap_px.clamp(2, 24) as f32 * scale).round() as i32;
@@ -75,16 +75,70 @@ pub fn compute_taskbar_position(
     Some((x, y))
 }
 
+pub fn compute_taskbar_position(
+    hwnd: HWND,
+    cfg: &Config,
+    dpi: u32,
+) -> Option<(i32, i32)> {
+    let (lw, lh) = Renderer::taskbar_logical_size(cfg);
+    compute_taskbar_position_for(hwnd, cfg, dpi, lw, lh)
+}
+
+pub fn update_taskbar_window_gdi(
+    hwnd: HWND,
+    renderer: &mut crate::lite_renderer::LiteRenderer,
+    cfg: &Config,
+    snapshot: &Snapshot,
+    hovered: bool,
+    dark_taskbar: bool,
+    last_pos: &mut Option<(i32, i32)>,
+) {
+    if !cfg.show_taskbar_wnd {
+        if last_pos.take().is_some() {
+            unsafe { let _ = ShowWindow(hwnd, SW_HIDE); }
+        }
+        return;
+    }
+    let dpi = unsafe { GetDpiForWindow(hwnd) }.max(96);
+    renderer.set_dpi(dpi);
+    let (lw, lh) = crate::lite_renderer::LiteRenderer::taskbar_logical_size(cfg);
+    let Some((x, y)) = compute_taskbar_position_for(hwnd, cfg, dpi, lw, lh) else {
+        if last_pos.take().is_some() {
+            unsafe { let _ = ShowWindow(hwnd, SW_HIDE); }
+        }
+        return;
+    };
+    renderer.render_taskbar(hwnd, x, y, cfg, snapshot, hovered, dark_taskbar);
+    if *last_pos != Some((x, y)) {
+        *last_pos = Some((x, y));
+        unsafe {
+            let _ = SetWindowPos(
+                hwnd,
+                Some(HWND_TOPMOST),
+                x,
+                y,
+                0,
+                0,
+                SWP_NOACTIVATE | SWP_NOSIZE | SWP_SHOWWINDOW,
+            );
+        }
+    }
+}
+
 pub fn update_taskbar_window(
     hwnd: HWND,
     renderer: &mut Renderer,
     cfg: &Config,
     snapshot: &Snapshot,
     hovered: bool,
+    dark_taskbar: bool,
+    last_pos: &mut Option<(i32, i32)>,
 ) {
     if !cfg.show_taskbar_wnd {
-        unsafe {
-            let _ = ShowWindow(hwnd, SW_HIDE);
+        if last_pos.take().is_some() {
+            unsafe {
+                let _ = ShowWindow(hwnd, SW_HIDE);
+            }
         }
         return;
     }
@@ -93,17 +147,17 @@ pub fn update_taskbar_window(
     renderer.set_dpi(dpi);
 
     let Some((x, y)) = compute_taskbar_position(hwnd, cfg, dpi) else {
-        unsafe {
-            let _ = ShowWindow(hwnd, SW_HIDE);
+        if last_pos.take().is_some() {
+            unsafe {
+                let _ = ShowWindow(hwnd, SW_HIDE);
+            }
         }
         return;
     };
 
-    let dark = system_uses_dark_theme();
-    if renderer
-        .render_taskbar_and_present(hwnd, x, y, cfg, snapshot, hovered, dark)
-        .is_ok()
-    {
+    let _ = renderer.render_taskbar_and_present(hwnd, x, y, cfg, snapshot, hovered, dark_taskbar);
+    if *last_pos != Some((x, y)) {
+        *last_pos = Some((x, y));
         unsafe {
             let _ = SetWindowPos(
                 hwnd,

@@ -1,6 +1,6 @@
 use crate::config::{
-    ColorStyle, Config, FontWeightKind, SkinKind, TaskbarBgMode, TaskbarColorMode, TaskbarLayout,
-    ThemeMode, UnitMode,
+    ColorStyle, Config, FontWeightKind, RenderMode, SkinKind, TaskbarBgMode, TaskbarColorMode,
+    TaskbarLayout, ThemeMode, UnitMode,
 };
 use crate::metrics::Snapshot;
 use crate::renderer::{Renderer, UiBtnKind, UiButton, available_fonts};
@@ -39,6 +39,7 @@ pub enum GalleryAction {
     SelectColor(ColorStyle),
     SelectTheme(ThemeMode),
     ToggleMainWindow,
+    SetRenderMode(RenderMode),
     ToggleTaskbarWindow,
     SetTaskbarLayout(TaskbarLayout),
     SetTaskbarBg(TaskbarBgMode),
@@ -56,6 +57,7 @@ pub enum GalleryAction {
     ToggleShortUnit,
     ToggleSpaceUnit,
     ToggleSwapUpDown,
+    SetUseTextLabels(bool),
     ToggleCpu,
     ToggleRam,
     ToggleLock,
@@ -186,18 +188,18 @@ fn build_buttons(
         }
         1 => {
             // Display & Units Tab
-            let c1_y = 132.0;
-            push(&mut out, x0 + 252.0, c1_y + 20.0, 42.0, 22.0, "", cfg.widget_visible, UiBtnKind::Switch, GalleryAction::ToggleMainWindow);
-            push(&mut out, right - 166.0, c1_y + 19.0, 72.0, 24.0, "CPU", cfg.show_cpu, UiBtnKind::Segment, GalleryAction::ToggleCpu);
-            push(&mut out, right - 86.0, c1_y + 19.0, 72.0, 24.0, "RAM", cfg.show_ram, UiBtnKind::Segment, GalleryAction::ToggleRam);
+            let c1_y = 122.0;
+            push(&mut out, x0 + 206.0, c1_y + 18.0, 42.0, 22.0, "", cfg.widget_visible, UiBtnKind::Switch, GalleryAction::ToggleMainWindow);
+            push(&mut out, right - 186.0, c1_y + 17.0, 86.0, 24.0, "GDI (Lite)", cfg.render_mode == RenderMode::Gdi, UiBtnKind::Segment, GalleryAction::SetRenderMode(RenderMode::Gdi));
+            push(&mut out, right - 94.0, c1_y + 17.0, 80.0, 24.0, "Direct2D", cfg.render_mode == RenderMode::Direct2d, UiBtnKind::Segment, GalleryAction::SetRenderMode(RenderMode::Direct2d));
 
-            let c2_y = 206.0;
-            push(&mut out, x0 + 96.0, c2_y + 14.0, 56.0, 24.0, "Auto", cfg.units == UnitMode::Auto, UiBtnKind::Segment, GalleryAction::SetUnitMode(UnitMode::Auto));
-            push(&mut out, x0 + 158.0, c2_y + 14.0, 48.0, 24.0, "KB", cfg.units == UnitMode::Kb, UiBtnKind::Segment, GalleryAction::SetUnitMode(UnitMode::Kb));
-            push(&mut out, x0 + 212.0, c2_y + 14.0, 48.0, 24.0, "MB", cfg.units == UnitMode::Mb, UiBtnKind::Segment, GalleryAction::SetUnitMode(UnitMode::Mb));
+            let c2_y = 190.0;
+            push(&mut out, x0 + 96.0, c2_y + 12.0, 56.0, 24.0, "Auto", cfg.units == UnitMode::Auto, UiBtnKind::Segment, GalleryAction::SetUnitMode(UnitMode::Auto));
+            push(&mut out, x0 + 158.0, c2_y + 12.0, 48.0, 24.0, "KB", cfg.units == UnitMode::Kb, UiBtnKind::Segment, GalleryAction::SetUnitMode(UnitMode::Kb));
+            push(&mut out, x0 + 212.0, c2_y + 12.0, 48.0, 24.0, "MB", cfg.units == UnitMode::Mb, UiBtnKind::Segment, GalleryAction::SetUnitMode(UnitMode::Mb));
 
-            push(&mut out, right - 208.0, c2_y + 14.0, 96.0, 24.0, "Bytes (B/s)", cfg.unit_bytes, UiBtnKind::Segment, GalleryAction::SetUnitBytes(true));
-            push(&mut out, right - 106.0, c2_y + 14.0, 92.0, 24.0, "Bits (bps)", !cfg.unit_bytes, UiBtnKind::Segment, GalleryAction::SetUnitBytes(false));
+            push(&mut out, right - 208.0, c2_y + 12.0, 96.0, 24.0, "Bytes (B/s)", cfg.unit_bytes, UiBtnKind::Segment, GalleryAction::SetUnitBytes(true));
+            push(&mut out, right - 106.0, c2_y + 12.0, 92.0, 24.0, "Bits (bps)", !cfg.unit_bytes, UiBtnKind::Segment, GalleryAction::SetUnitBytes(false));
 
             for d in 0u8..=3 {
                 let lbl = match d {
@@ -206,25 +208,30 @@ fn build_buttons(
                     2 => "2  (7.42)",
                     _ => "3  (7.421)",
                 };
-                push(&mut out, x0 + 196.0 + d as f32 * 104.0, c2_y + 62.0, 96.0, 24.0, lbl, cfg.decimal_places == d, UiBtnKind::Segment, GalleryAction::SetDecimals(d));
+                push(&mut out, x0 + 196.0 + d as f32 * 104.0, c2_y + 58.0, 96.0, 24.0, lbl, cfg.decimal_places == d, UiBtnKind::Segment, GalleryAction::SetDecimals(d));
             }
 
-            push(&mut out, x0 + 236.0, c2_y + 112.0, 42.0, 22.0, "", cfg.show_unit, UiBtnKind::Switch, GalleryAction::ToggleShowUnit);
-            push(&mut out, right - 58.0, c2_y + 112.0, 42.0, 22.0, "", cfg.short_unit, UiBtnKind::Switch, GalleryAction::ToggleShortUnit);
-            push(&mut out, x0 + 236.0, c2_y + 148.0, 42.0, 22.0, "", cfg.space_before_unit, UiBtnKind::Switch, GalleryAction::ToggleSpaceUnit);
-            push(&mut out, right - 58.0, c2_y + 148.0, 42.0, 22.0, "", cfg.swap_up_down, UiBtnKind::Switch, GalleryAction::ToggleSwapUpDown);
+            push(&mut out, x0 + 236.0, c2_y + 104.0, 42.0, 22.0, "", cfg.show_unit, UiBtnKind::Switch, GalleryAction::ToggleShowUnit);
+            push(&mut out, right - 58.0, c2_y + 104.0, 42.0, 22.0, "", cfg.short_unit, UiBtnKind::Switch, GalleryAction::ToggleShortUnit);
+            push(&mut out, x0 + 236.0, c2_y + 138.0, 42.0, 22.0, "", cfg.space_before_unit, UiBtnKind::Switch, GalleryAction::ToggleSpaceUnit);
+            push(&mut out, right - 58.0, c2_y + 138.0, 42.0, 22.0, "", cfg.swap_up_down, UiBtnKind::Switch, GalleryAction::ToggleSwapUpDown);
 
-            let c3_y = 404.0;
-            push(&mut out, x0 + 236.0, c3_y + 14.0, 42.0, 22.0, "", cfg.locked, UiBtnKind::Switch, GalleryAction::ToggleLock);
-            push(&mut out, right - 58.0, c3_y + 14.0, 42.0, 22.0, "", cfg.auto_hide_fullscreen, UiBtnKind::Switch, GalleryAction::ToggleAutoHideFs);
-            push(&mut out, x0 + 236.0, c3_y + 50.0, 42.0, 22.0, "", crate::autostart::is_enabled(), UiBtnKind::Switch, GalleryAction::ToggleAutostart);
+            push(&mut out, x0 + 136.0, c2_y + 184.0, 114.0, 24.0, "↓ / ↑  Arrows", !cfg.use_text_labels, UiBtnKind::Segment, GalleryAction::SetUseTextLabels(false));
+            push(&mut out, x0 + 258.0, c2_y + 184.0, 114.0, 24.0, "DN / UP  Text", cfg.use_text_labels, UiBtnKind::Segment, GalleryAction::SetUseTextLabels(true));
 
-            push(&mut out, x0 + 136.0, c3_y + 94.0, 82.0, 24.0, "0.5 sec", cfg.refresh_ms == 500, UiBtnKind::Segment, GalleryAction::SetRefreshMs(500));
-            push(&mut out, x0 + 226.0, c3_y + 94.0, 82.0, 24.0, "1 sec", cfg.refresh_ms == 1000, UiBtnKind::Segment, GalleryAction::SetRefreshMs(1000));
-            push(&mut out, x0 + 316.0, c3_y + 94.0, 82.0, 24.0, "2 sec", cfg.refresh_ms == 2000, UiBtnKind::Segment, GalleryAction::SetRefreshMs(2000));
+            let c3_y = 422.0;
+            push(&mut out, x0 + 136.0, c3_y + 12.0, 68.0, 24.0, "CPU", cfg.show_cpu, UiBtnKind::Segment, GalleryAction::ToggleCpu);
+            push(&mut out, x0 + 212.0, c3_y + 12.0, 68.0, 24.0, "RAM", cfg.show_ram, UiBtnKind::Segment, GalleryAction::ToggleRam);
+            push(&mut out, right - 58.0, c3_y + 13.0, 42.0, 22.0, "", cfg.locked, UiBtnKind::Switch, GalleryAction::ToggleLock);
+            push(&mut out, x0 + 236.0, c3_y + 47.0, 42.0, 22.0, "", crate::autostart::is_enabled(), UiBtnKind::Switch, GalleryAction::ToggleAutostart);
+            push(&mut out, right - 58.0, c3_y + 47.0, 42.0, 22.0, "", cfg.auto_hide_fullscreen, UiBtnKind::Switch, GalleryAction::ToggleAutoHideFs);
+
+            push(&mut out, x0 + 136.0, c3_y + 88.0, 82.0, 24.0, "0.5 sec", cfg.refresh_ms == 500, UiBtnKind::Segment, GalleryAction::SetRefreshMs(500));
+            push(&mut out, x0 + 226.0, c3_y + 88.0, 82.0, 24.0, "1 sec", cfg.refresh_ms == 1000, UiBtnKind::Segment, GalleryAction::SetRefreshMs(1000));
+            push(&mut out, x0 + 316.0, c3_y + 88.0, 82.0, 24.0, "2 sec", cfg.refresh_ms == 2000, UiBtnKind::Segment, GalleryAction::SetRefreshMs(2000));
 
             for (i, &op) in [65u8, 80, 92, 100].iter().enumerate() {
-                push(&mut out, x0 + 136.0 + i as f32 * 90.0, c3_y + 127.0, 82.0, 24.0, &format!("{op}%"), cfg.opacity == op, UiBtnKind::Segment, GalleryAction::SetOpacity(op));
+                push(&mut out, x0 + 136.0 + i as f32 * 90.0, c3_y + 120.0, 82.0, 24.0, &format!("{op}%"), cfg.opacity == op, UiBtnKind::Segment, GalleryAction::SetOpacity(op));
             }
         }
         2 => {
@@ -479,6 +486,10 @@ pub fn open_or_focus(
         let _ = SetForegroundWindow(hwnd);
         let _ = InvalidateRect(Some(hwnd), None, false);
     }
+}
+
+pub fn is_open() -> bool {
+    GALLERY.with(|c| c.try_borrow().ok().and_then(|g| g.as_ref().map(|_| ())).is_some())
 }
 
 pub fn sync_state(cfg: Config, snapshot: Snapshot, update_status: UpdateStatus) {

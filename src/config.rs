@@ -4,6 +4,16 @@ use std::path::PathBuf;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
+pub enum RenderMode {
+    /// Pure Win32 GDI + SDF anti-aliased pill (~1–2 MB idle RAM, supports Main + Taskbar).
+    #[default]
+    Gdi,
+    /// Full Direct2D/DirectWrite pipeline (~6 MB idle RAM, unlocks all 15 skins).
+    Direct2d,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
 pub enum SkinKind {
     #[default]
     CompactBar,
@@ -277,6 +287,7 @@ pub enum DockCorner {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
+    pub render_mode: RenderMode,
     pub skin: SkinKind,
     pub color_style: ColorStyle,
     pub theme: ThemeMode,
@@ -289,6 +300,8 @@ pub struct Config {
     pub short_unit: bool,
     pub space_before_unit: bool,
     pub swap_up_down: bool,
+    /// `false` = crisp vector arrows (`↓` / `↑`), `true` = short text labels (`DN` / `UP`).
+    pub use_text_labels: bool,
     pub font_family: String,
     pub font_size: f32,
     pub font_weight: FontWeightKind,
@@ -324,6 +337,7 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Self {
+            render_mode: RenderMode::Gdi,
             skin: SkinKind::CompactBar,
             color_style: ColorStyle::Slate,
             theme: ThemeMode::System,
@@ -334,6 +348,7 @@ impl Default for Config {
             short_unit: false,
             space_before_unit: true,
             swap_up_down: false,
+            use_text_labels: false,
             font_family: "Segoe UI Variable Text".to_string(),
             font_size: 11.5,
             font_weight: FontWeightKind::SemiBold,

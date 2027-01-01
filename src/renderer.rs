@@ -174,7 +174,10 @@ pub fn logical_size_for(skin: SkinKind, show_cpu: bool, show_ram: bool) -> (f32,
         SkinKind::SoftMint
         | SkinKind::BlossomRose
         | SkinKind::WarmSand
-        | SkinKind::Starlight => (248.0, 54.0),
+        | SkinKind::Starlight => {
+            let h = if show_cpu || show_ram { 54.0 } else { 34.0 };
+            (248.0, h)
+        }
     }
 }
 
@@ -251,6 +254,12 @@ pub struct Renderer {
     ui_body: IDWriteTextFormat,
     ui_micro: IDWriteTextFormat,
     ui_center: IDWriteTextFormat,
+    tb_val_fmt: IDWriteTextFormat,
+    tb_lbl_fmt: IDWriteTextFormat,
+    tb_typo_key: (String, i32, FontWeightKind, bool),
+    brush: ID2D1SolidColorBrush,
+    last_widget_key: Option<u64>,
+    last_tb_key: Option<u64>,
     typography: IDWriteTypography,
     typo_key: (String, i32, FontWeightKind, bool),
     dib: Option<DibSurface>,
@@ -439,6 +448,19 @@ impl Renderer {
             DWRITE_FONT_WEIGHT_MEDIUM,
             DWRITE_TEXT_ALIGNMENT_CENTER,
         )?;
+        let tb_val_fmt = create_text_format(
+            &dwrite_factory,
+            10.5,
+            DWRITE_FONT_WEIGHT_SEMI_BOLD,
+            DWRITE_TEXT_ALIGNMENT_TRAILING,
+        )?;
+        let tb_lbl_fmt = create_text_format(
+            &dwrite_factory,
+            8.5,
+            DWRITE_FONT_WEIGHT_MEDIUM,
+            DWRITE_TEXT_ALIGNMENT_LEADING,
+        )?;
+        let brush = unsafe { dc_target.CreateSolidColorBrush(&rgba(0xFFFFFF, 1.0), None)? };
 
         let typography = unsafe { dwrite_factory.CreateTypography()? };
         unsafe {
@@ -465,6 +487,12 @@ impl Renderer {
             ui_body,
             ui_micro,
             ui_center,
+            tb_val_fmt,
+            tb_lbl_fmt,
+            tb_typo_key: (String::new(), 0, FontWeightKind::SemiBold, false),
+            brush,
+            last_widget_key: None,
+            last_tb_key: None,
             typography,
             typo_key: ("Segoe UI Variable Text".to_string(), 115, FontWeightKind::SemiBold, false),
             dib: None,
@@ -508,6 +536,41 @@ impl Renderer {
         }
     }
 
+    pub fn invalidate_cache(&mut self) {
+        self.last_widget_key = None;
+        self.last_tb_key = None;
+    }
+
+    pub fn sync_taskbar_typography(&mut self, cfg: &Config) {
+        let sz = cfg.taskbar_font_size.clamp(8.5, 15.0);
+        let key = (cfg.font_family.clone(), (sz * 10.0).round() as i32, cfg.font_weight, cfg.font_italic);
+        if self.tb_typo_key == key {
+            return;
+        }
+        if let (Ok(vf), Ok(lf)) = (
+            create_text_format_styled(
+                &self.dwrite_factory,
+                &cfg.font_family,
+                sz,
+                dwrite_weight(cfg.font_weight),
+                cfg.font_italic,
+                DWRITE_TEXT_ALIGNMENT_TRAILING,
+            ),
+            create_text_format_styled(
+                &self.dwrite_factory,
+                &cfg.font_family,
+                (sz - 2.0).max(7.5),
+                DWRITE_FONT_WEIGHT_MEDIUM,
+                false,
+                DWRITE_TEXT_ALIGNMENT_LEADING,
+            ),
+        ) {
+            self.tb_val_fmt = vf;
+            self.tb_lbl_fmt = lf;
+            self.tb_typo_key = key;
+        }
+    }
+
     /// Computes logical `(width, height)` for the Taskbar companion window.
     pub fn taskbar_logical_size(cfg: &Config) -> (f32, f32) {
         let sz_scale = (cfg.taskbar_font_size / 11.5).clamp(0.75, 1.35);
@@ -516,9 +579,10 @@ impl Renderer {
         } else { -16.0 };
         let short_extra = if cfg.show_unit && cfg.short_unit { -14.0 } else { 0.0 };
         let net_w = ((NET_COL_W_DIP + dec_extra + short_extra) * sz_scale).max(38.0).ceil();
+        let ind_w = dir_width(cfg);
         match cfg.taskbar_layout {
             TaskbarLayout::DualRow => {
-                let mut w = 8.0 + ARROW_BOX_W_DIP + net_w + 8.0;
+                let mut w = 8.0 + ind_w + net_w + 8.0;
                 if cfg.taskbar_show_cpu || cfg.taskbar_show_ram {
                     w += 10.0 + 1.0 + 50.0;
                 }
@@ -526,7 +590,7 @@ impl Renderer {
                 (w.ceil(), h)
             }
             TaskbarLayout::SingleRow => {
-                let mut w = 8.0 + ARROW_BOX_W_DIP + net_w + 10.0 + ARROW_BOX_W_DIP + net_w + 8.0;
+                let mut w = 8.0 + ind_w + net_w + 10.0 + ind_w + net_w + 8.0;
                 if cfg.taskbar_show_cpu {
                     w += 64.0;
                 }
@@ -577,22 +641,33 @@ impl Renderer {
         }
 
         let sz = cfg.taskbar_font_size.clamp(8.5, 15.0);
-        let tb_val_fmt = create_text_format_styled(
-            &self.dwrite_factory,
-            &cfg.font_family,
-            sz,
-            dwrite_weight(cfg.font_weight),
-            cfg.font_italic,
-            DWRITE_TEXT_ALIGNMENT_TRAILING,
-        )?;
-        let tb_lbl_fmt = create_text_format_styled(
-            &self.dwrite_factory,
-            &cfg.font_family,
-            (sz - 2.0).max(7.5),
-            DWRITE_FONT_WEIGHT_MEDIUM,
-            false,
-            DWRITE_TEXT_ALIGNMENT_LEADING,
-        )?;
+        // Use cached formats when synced, otherwise fallback for Settings preview.
+        let (tb_val_fmt, tb_lbl_fmt) = if self.tb_typo_key.1 == (sz * 10.0).round() as i32
+            && self.tb_typo_key.0 == cfg.font_family
+            && self.tb_typo_key.2 == cfg.font_weight
+            && self.tb_typo_key.3 == cfg.font_italic
+        {
+            (self.tb_val_fmt.clone(), self.tb_lbl_fmt.clone())
+        } else {
+            (
+                create_text_format_styled(
+                    &self.dwrite_factory,
+                    &cfg.font_family,
+                    sz,
+                    dwrite_weight(cfg.font_weight),
+                    cfg.font_italic,
+                    DWRITE_TEXT_ALIGNMENT_TRAILING,
+                )?,
+                create_text_format_styled(
+                    &self.dwrite_factory,
+                    &cfg.font_family,
+                    (sz - 2.0).max(7.5),
+                    DWRITE_FONT_WEIGHT_MEDIUM,
+                    false,
+                    DWRITE_TEXT_ALIGNMENT_LEADING,
+                )?,
+            )
+        };
         let sz_scale = (sz / 11.5).clamp(0.75, 1.35);
         let dec_extra = if cfg.show_unit {
             match cfg.decimal_places { 0 => -4.0, 1 => 0.0, 2 => 7.0, _ => 14.0 }
@@ -633,17 +708,18 @@ impl Renderer {
                 self.dc_target.DrawRoundedRectangle(&pill, brush, 1.0, None);
             }
 
+            let ind_w = dir_width(cfg);
             match cfg.taskbar_layout {
                 TaskbarLayout::DualRow => {
                     let row_h = (log_h - 4.0) * 0.5;
                     let x0 = ox + 8.0;
-                    self.draw_arrow(brush, x0 + 4.0, oy + 2.0 + row_h * 0.5, d1, c1);
-                    self.draw_tabular_text(&s1, &tb_val_fmt, rect(x0 + ARROW_BOX_W_DIP, oy + 2.0, x0 + ARROW_BOX_W_DIP + net_w, oy + 2.0 + row_h), brush, fg)?;
-                    self.draw_arrow(brush, x0 + 4.0, oy + 2.0 + row_h * 1.5, d2, c2);
-                    self.draw_tabular_text(&s2, &tb_val_fmt, rect(x0 + ARROW_BOX_W_DIP, oy + 2.0 + row_h, x0 + ARROW_BOX_W_DIP + net_w, oy + 2.0 + row_h * 2.0), brush, fg)?;
+                    self.draw_dir_mark(brush, x0, oy + 2.0, oy + 2.0 + row_h, d1, c1, cfg, &tb_lbl_fmt)?;
+                    self.draw_tabular_text(&s1, &tb_val_fmt, rect(x0 + ind_w, oy + 2.0, x0 + ind_w + net_w, oy + 2.0 + row_h), brush, fg)?;
+                    self.draw_dir_mark(brush, x0, oy + 2.0 + row_h, oy + 2.0 + row_h * 2.0, d2, c2, cfg, &tb_lbl_fmt)?;
+                    self.draw_tabular_text(&s2, &tb_val_fmt, rect(x0 + ind_w, oy + 2.0 + row_h, x0 + ind_w + net_w, oy + 2.0 + row_h * 2.0), brush, fg)?;
 
                     if cfg.taskbar_show_cpu || cfg.taskbar_show_ram {
-                        let dx = x0 + ARROW_BOX_W_DIP + net_w + 6.0;
+                        let dx = x0 + ind_w + net_w + 6.0;
                         self.draw_v_divider(brush, dx, oy + 6.0, oy + log_h - 6.0, div);
                         let sx = dx + 6.0;
                         let right = ox + log_w - 6.0;
@@ -673,13 +749,12 @@ impl Renderer {
                 }
                 TaskbarLayout::SingleRow => {
                     let mut x = ox + 8.0;
-                    let cy = oy + log_h * 0.5;
-                    self.draw_arrow(brush, x + 4.0, cy, d1, c1);
-                    x += ARROW_BOX_W_DIP;
+                    self.draw_dir_mark(brush, x, oy, oy + log_h, d1, c1, cfg, &tb_lbl_fmt)?;
+                    x += ind_w;
                     self.draw_tabular_text(&s1, &tb_val_fmt, rect(x, oy, x + net_w, oy + log_h), brush, fg)?;
                     x += net_w + 10.0;
-                    self.draw_arrow(brush, x + 4.0, cy, d2, c2);
-                    x += ARROW_BOX_W_DIP;
+                    self.draw_dir_mark(brush, x, oy, oy + log_h, d2, c2, cfg, &tb_lbl_fmt)?;
+                    x += ind_w;
                     self.draw_tabular_text(&s2, &tb_val_fmt, rect(x, oy, x + net_w, oy + log_h), brush, fg)?;
                     x += net_w;
                     if cfg.taskbar_show_cpu {
@@ -720,17 +795,22 @@ impl Renderer {
         hovered: bool,
         dark_taskbar: bool,
     ) -> Result<()> {
+        self.sync_taskbar_typography(cfg);
+        let key = compute_tb_key(pos_x, pos_y, cfg, snapshot, hovered, dark_taskbar, self.dpi);
+        if self.last_tb_key == Some(key) {
+            return Ok(());
+        }
         let scale = self.dpi as f32 / 96.0;
         let (log_w, log_h) = Self::taskbar_logical_size(cfg);
         let px_w = (log_w * scale).ceil() as i32;
         let px_h = (log_h * scale).ceil() as i32;
         let dib_hdc = self.ensure_dib(px_w, px_h)?.hdc;
         let bind_rect = RECT { left: 0, top: 0, right: px_w, bottom: px_h };
+        let brush = self.brush.clone();
         unsafe {
             self.dc_target.BindDC(dib_hdc, &bind_rect)?;
             self.dc_target.BeginDraw();
             self.dc_target.Clear(Some(&D2D1_COLOR_F { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }));
-            let brush = self.dc_target.CreateSolidColorBrush(&rgba(0xFFFFFF, 1.0), None)?;
             self.draw_taskbar_body(&brush, 0.0, 0.0, log_w, log_h, cfg, snapshot, hovered, dark_taskbar)?;
             let end_res = self.dc_target.EndDraw(None, None);
             if end_res.is_err() {
@@ -757,16 +837,18 @@ impl Renderer {
                 ULW_ALPHA,
             )?;
         }
+        self.last_tb_key = Some(key);
         Ok(())
     }
 
     pub fn logical_size_with_cfg(skin: SkinKind, cfg: &Config) -> (f32, f32) {
         let net_w = net_col_width(cfg);
+        let ind_w = dir_width(cfg);
         let show_cpu = cfg.show_cpu;
         let show_ram = cfg.show_ram;
         match skin {
             SkinKind::CompactBar => {
-                let mut w = PAD_X_DIP * 2.0 + ARROW_BOX_W_DIP + net_w + 10.0 + ARROW_BOX_W_DIP + net_w;
+                let mut w = PAD_X_DIP * 2.0 + ind_w + net_w + 10.0 + ind_w + net_w;
                 if show_cpu {
                     w += SECTION_GAP_DIP + 1.0 + SECTION_GAP_DIP + STAT_COL_W_DIP;
                 }
@@ -777,16 +859,16 @@ impl Renderer {
                 (w.ceil(), h)
             }
             SkinKind::MinimalNet => {
-                let w = 9.0 * 2.0 + ARROW_BOX_W_DIP + net_w + 10.0 + ARROW_BOX_W_DIP + net_w;
+                let w = 9.0 * 2.0 + ind_w + net_w + 10.0 + ind_w + net_w;
                 let h = (cfg.font_size + 12.5).max(24.0).ceil();
                 (w.ceil(), h)
             }
             SkinKind::DualRow => {
                 let has_stats = show_cpu || show_ram;
                 let w = if has_stats {
-                    10.0 + ARROW_BOX_W_DIP + net_w + 9.0 + 1.0 + 9.0 + STAT_COL_W_DIP + 10.0
+                    10.0 + ind_w + net_w + 9.0 + 1.0 + 9.0 + STAT_COL_W_DIP + 10.0
                 } else {
-                    10.0 + ARROW_BOX_W_DIP + net_w + 10.0
+                    10.0 + ind_w + net_w + 10.0
                 };
                 let h = (cfg.font_size * 2.0 + 19.0).max(42.0).ceil();
                 (w.ceil(), h)
@@ -802,6 +884,7 @@ impl Renderer {
                 self.dc_target.SetDpi(dpi as f32, dpi as f32);
             }
             self.dib = None;
+            self.invalidate_cache();
         }
     }
 
@@ -826,6 +909,14 @@ impl Renderer {
         hovered: bool,
     ) -> Result<()> {
         self.sync_typography(cfg);
+        let key = if cfg.skin == SkinKind::TelemetryGraph {
+            None
+        } else {
+            Some(compute_widget_key(pos_x, pos_y, cfg, snapshot, hovered, self.dpi))
+        };
+        if key.is_some() && self.last_widget_key == key {
+            return Ok(());
+        }
         let (px_w, px_h) = pixel_size(cfg, self.dpi);
         let (log_w, log_h) = logical_size(cfg);
         let palette = Palette::resolve(cfg.theme, cfg.color_style, cfg.opacity);
@@ -837,6 +928,7 @@ impl Renderer {
             right: px_w,
             bottom: px_h,
         };
+        let brush = self.brush.clone();
 
         unsafe {
             self.dc_target.BindDC(dib_hdc, &bind_rect)?;
@@ -858,7 +950,6 @@ impl Renderer {
             } else {
                 palette.border
             };
-            let brush = self.dc_target.CreateSolidColorBrush(&bg_color, None)?;
 
             self.draw_skin_at(&brush, cfg.skin, log_w, log_h, cfg, snapshot, &palette, bg_color, border_color)?;
 
@@ -891,6 +982,7 @@ impl Renderer {
                 ULW_ALPHA,
             )?;
         }
+        self.last_widget_key = key;
 
         Ok(())
     }
@@ -1033,13 +1125,13 @@ impl Renderer {
         p: &Palette,
     ) -> Result<()> {
         let mut x = PAD_X_DIP;
-        let cy = log_h * 0.5;
         let net_w = net_col_width(cfg);
+        let ind_w = dir_width(cfg);
         let ((s1, d1, c1), (s2, d2, c2)) = net_pair(s, cfg, p);
 
         unsafe {
-            self.draw_arrow(brush, x + 4.0, cy, d1, c1);
-            x += ARROW_BOX_W_DIP;
+            self.draw_dir_mark(brush, x, 0.0, log_h, d1, c1, cfg, &self.fmt_micro)?;
+            x += ind_w;
             self.draw_tabular_text(
                 &s1,
                 &self.fmt_val_right,
@@ -1049,8 +1141,8 @@ impl Renderer {
             )?;
             x += net_w + 10.0;
 
-            self.draw_arrow(brush, x + 4.0, cy, d2, c2);
-            x += ARROW_BOX_W_DIP;
+            self.draw_dir_mark(brush, x, 0.0, log_h, d2, c2, cfg, &self.fmt_micro)?;
+            x += ind_w;
             self.draw_tabular_text(
                 &s2,
                 &self.fmt_val_right,
@@ -1089,12 +1181,12 @@ impl Renderer {
         p: &Palette,
     ) -> Result<()> {
         let mut x = 9.0;
-        let cy = log_h * 0.5;
         let net_w = net_col_width(cfg);
+        let ind_w = dir_width(cfg);
         let ((s1, d1, c1), (s2, d2, c2)) = net_pair(s, cfg, p);
         unsafe {
-            self.draw_arrow(brush, x + 4.0, cy, d1, c1);
-            x += ARROW_BOX_W_DIP;
+            self.draw_dir_mark(brush, x, 0.0, log_h, d1, c1, cfg, &self.fmt_micro)?;
+            x += ind_w;
             self.draw_tabular_text(
                 &s1,
                 &self.fmt_val_right,
@@ -1104,8 +1196,8 @@ impl Renderer {
             )?;
             x += net_w + 10.0;
 
-            self.draw_arrow(brush, x + 4.0, cy, d2, c2);
-            x += ARROW_BOX_W_DIP;
+            self.draw_dir_mark(brush, x, 0.0, log_h, d2, c2, cfg, &self.fmt_micro)?;
+            x += ind_w;
             self.draw_tabular_text(
                 &s2,
                 &self.fmt_val_right,
@@ -1133,29 +1225,30 @@ impl Renderer {
         let row_h = (log_h - 6.0) * 0.5;
         let bot_y = top_y + row_h;
         let net_w = net_col_width(cfg);
+        let ind_w = dir_width(cfg);
         let ((s1, d1, c1), (s2, d2, c2)) = net_pair(s, cfg, p);
 
         unsafe {
-            self.draw_arrow(brush, x0 + 4.0, top_y + row_h * 0.5, d1, c1);
+            self.draw_dir_mark(brush, x0, top_y, top_y + row_h, d1, c1, cfg, &self.fmt_micro)?;
             self.draw_tabular_text(
                 &s1,
                 &self.fmt_val_right,
-                rect(x0 + ARROW_BOX_W_DIP, top_y, x0 + ARROW_BOX_W_DIP + net_w, top_y + row_h),
+                rect(x0 + ind_w, top_y, x0 + ind_w + net_w, top_y + row_h),
                 brush,
                 p.text_primary,
             )?;
 
-            self.draw_arrow(brush, x0 + 4.0, bot_y + row_h * 0.5, d2, c2);
+            self.draw_dir_mark(brush, x0, bot_y, bot_y + row_h, d2, c2, cfg, &self.fmt_micro)?;
             self.draw_tabular_text(
                 &s2,
                 &self.fmt_val_right,
-                rect(x0 + ARROW_BOX_W_DIP, bot_y, x0 + ARROW_BOX_W_DIP + net_w, bot_y + row_h),
+                rect(x0 + ind_w, bot_y, x0 + ind_w + net_w, bot_y + row_h),
                 brush,
                 p.text_primary,
             )?;
 
             if cfg.show_cpu || cfg.show_ram {
-                let div_x = x0 + ARROW_BOX_W_DIP + net_w + 9.0;
+                let div_x = x0 + ind_w + net_w + 9.0;
                 self.draw_v_divider(brush, div_x, 8.0, log_h - 8.0, p.divider);
                 let sx = div_x + 1.0 + 9.0;
 
@@ -1309,23 +1402,19 @@ impl Renderer {
 
         unsafe {
             // Top speed readout row
-            self.draw_arrow(brush, pad + 4.0, 12.5, true, p.down_accent);
-            self.draw_tabular_text(
-                &format_speed_cfg(s.down_bps, cfg),
-                &self.fmt_val_left,
-                rect(pad + 12.0, 3.0, pad + 88.0, 22.0),
-                brush,
-                p.text_primary,
-            )?;
-
-            self.draw_arrow(brush, pad + 90.0, 12.5, false, p.up_accent);
-            self.draw_tabular_text(
-                &format_speed_cfg(s.up_bps, cfg),
-                &self.fmt_val_left,
-                rect(pad + 98.0, 3.0, log_w - 56.0, 22.0),
-                brush,
-                p.text_primary,
-            )?;
+            let (ld, lu) = if cfg.use_text_labels { ("DN", "UP") } else { ("", "") };
+            if cfg.use_text_labels {
+                self.draw_tabular_text("DN", &self.fmt_micro, rect(pad, 3.0, pad + 22.0, 22.0), brush, p.down_accent)?;
+                self.draw_tabular_text(&format_speed_cfg(s.down_bps, cfg), &self.fmt_val_left, rect(pad + 20.0, 3.0, pad + 90.0, 22.0), brush, p.text_primary)?;
+                self.draw_tabular_text("UP", &self.fmt_micro, rect(pad + 88.0, 3.0, pad + 110.0, 22.0), brush, p.up_accent)?;
+                self.draw_tabular_text(&format_speed_cfg(s.up_bps, cfg), &self.fmt_val_left, rect(pad + 108.0, 3.0, log_w - 54.0, 22.0), brush, p.text_primary)?;
+            } else {
+                self.draw_arrow(brush, pad + 4.0, 12.5, true, p.down_accent);
+                self.draw_tabular_text(&format_speed_cfg(s.down_bps, cfg), &self.fmt_val_left, rect(pad + 12.0, 3.0, pad + 88.0, 22.0), brush, p.text_primary)?;
+                self.draw_arrow(brush, pad + 90.0, 12.5, false, p.up_accent);
+                self.draw_tabular_text(&format_speed_cfg(s.up_bps, cfg), &self.fmt_val_left, rect(pad + 98.0, 3.0, log_w - 56.0, 22.0), brush, p.text_primary)?;
+            }
+            let _ = (ld, lu);
 
             self.draw_tabular_text(
                 &format_speed_cfg(peak, cfg),
@@ -1463,11 +1552,12 @@ impl Renderer {
                 self.draw_h_divider(brush, 1.0, log_w - 1.0, row2_top, p.divider);
 
                 if cfg.show_cpu {
+                    let cx1 = if cfg.show_ram { mid_x - 9.0 } else { log_w - 9.0 };
                     self.draw_grid_cell_stat(
                         brush,
                         9.0,
                         row2_top + 2.0,
-                        mid_x - 9.0,
+                        cx1,
                         "CPU",
                         s.cpu_pct,
                         p,
@@ -1475,7 +1565,7 @@ impl Renderer {
                 }
                 if cfg.show_ram {
                     let rx0 = if cfg.show_cpu { mid_x + 9.0 } else { 9.0 };
-                    let rx1 = if cfg.show_cpu { log_w - 9.0 } else { mid_x - 9.0 };
+                    let rx1 = log_w - 9.0;
                     self.draw_grid_cell_stat(brush, rx0, row2_top + 2.0, rx1, "RAM", s.ram_pct, p)?;
                 }
             }
@@ -1500,22 +1590,23 @@ impl Renderer {
         let net_w = 132.0;
 
         unsafe {
+            let ind_w = dir_width(cfg);
             // Left slate network block: Download & Upload stacked with bold white numerals
             let rx0 = 12.0;
-            self.draw_arrow(brush, rx0 + 4.0, 19.0, false, rgba(0x34D399, 1.0));
+            self.draw_dir_mark(brush, rx0, 7.0, 31.0, false, rgba(0x34D399, 1.0), cfg, &self.fmt_micro)?;
             self.draw_tabular_text(
                 &format_speed_cfg(s.up_bps, cfg),
                 &self.fmt_val_right,
-                rect(rx0 + 12.0, 7.0, net_w - 12.0, 31.0),
+                rect(rx0 + ind_w, 7.0, net_w - 10.0, 31.0),
                 brush,
                 white,
             )?;
 
-            self.draw_arrow(brush, rx0 + 4.0, 41.0, true, rgba(0x60A5FA, 1.0));
+            self.draw_dir_mark(brush, rx0, 29.0, 53.0, true, rgba(0x60A5FA, 1.0), cfg, &self.fmt_micro)?;
             self.draw_tabular_text(
                 &format_speed_cfg(s.down_bps, cfg),
                 &self.fmt_val_right,
-                rect(rx0 + 12.0, 29.0, net_w - 12.0, 53.0),
+                rect(rx0 + ind_w, 29.0, net_w - 10.0, 53.0),
                 brush,
                 white,
             )?;
@@ -1649,20 +1740,21 @@ impl Renderer {
             self.draw_h_divider(brush, 10.0, log_w - 10.0, 20.0, cyan_line);
 
             // Top split: Download | Upload
-            self.draw_arrow(brush, 15.0, 34.5, true, rgba(0x38BDF8, 1.0));
+            let ind_w = dir_width(cfg);
+            self.draw_dir_mark(brush, 11.0, 23.0, 46.0, true, rgba(0x38BDF8, 1.0), cfg, &self.fmt_micro)?;
             self.draw_tabular_text(
                 &format_speed_cfg(s.down_bps, cfg),
                 &self.fmt_val_left,
-                rect(24.0, 23.0, mid_x - 6.0, 46.0),
+                rect(12.0 + ind_w, 23.0, mid_x - 6.0, 46.0),
                 brush,
                 white,
             )?;
             self.draw_v_divider(brush, mid_x, 26.0, 43.0, cyan_line);
-            self.draw_arrow(brush, mid_x + 12.0, 34.5, false, rgba(0x34D399, 1.0));
+            self.draw_dir_mark(brush, mid_x + 8.0, 23.0, 46.0, false, rgba(0x34D399, 1.0), cfg, &self.fmt_micro)?;
             self.draw_tabular_text(
                 &format_speed_cfg(s.up_bps, cfg),
                 &self.fmt_val_left,
-                rect(mid_x + 21.0, 23.0, log_w - 10.0, 46.0),
+                rect(mid_x + 9.0 + ind_w, 23.0, log_w - 10.0, 46.0),
                 brush,
                 white,
             )?;
@@ -1671,6 +1763,7 @@ impl Renderer {
                 self.draw_h_divider(brush, 10.0, log_w - 10.0, 48.0, cyan_line);
                 let ry = 55.0;
                 if cfg.show_cpu {
+                    let cx1 = if cfg.show_ram { mid_x - 8.0 } else { log_w - 11.0 };
                     let color = if s.cpu_pct >= 90.0 {
                         rgba(0xF43F5E, 1.0)
                     } else if s.cpu_pct >= 75.0 {
@@ -1689,16 +1782,16 @@ impl Renderer {
                     self.draw_tabular_text(
                         &format!("{:.0}%", s.cpu_pct),
                         &self.fmt_val_right,
-                        rect(60.0, ry - 1.0, mid_x - 8.0, ry + 13.0),
+                        rect(60.0, ry - 1.0, cx1, ry + 13.0),
                         brush,
                         white,
                     )?;
-                    self.draw_segmented_bar(brush, 30.0, ry + 16.0, mid_x - 38.0, 4.0, s.cpu_pct, color);
+                    self.draw_segmented_bar(brush, 30.0, ry + 16.0, cx1 - 30.0, 4.0, s.cpu_pct, color);
                 }
 
                 if cfg.show_ram {
                     let rx0 = if cfg.show_cpu { mid_x + 9.0 } else { 11.0 };
-                    let rx1 = if cfg.show_cpu { log_w - 11.0 } else { mid_x - 8.0 };
+                    let rx1 = log_w - 11.0;
                     let color = if s.ram_pct >= 90.0 {
                         rgba(0xF43F5E, 1.0)
                     } else if s.ram_pct >= 75.0 {
@@ -1788,19 +1881,20 @@ impl Renderer {
 
             // Left stacked network speeds
             let lx = 12.0;
-            self.draw_arrow(brush, lx + 4.0, 17.5, false, rgba(0x6EE7B7, 1.0));
+            let ind_w = dir_width(cfg);
+            self.draw_dir_mark(brush, lx, 6.0, 29.0, false, rgba(0x6EE7B7, 1.0), cfg, &self.fmt_micro)?;
             self.draw_tabular_text(
                 &format_speed_cfg(s.up_bps, cfg),
                 &self.fmt_val_right,
-                rect(lx + 12.0, 6.0, lx + 82.0, 29.0),
+                rect(lx + ind_w, 6.0, lx + 92.0, 29.0),
                 brush,
                 white,
             )?;
-            self.draw_arrow(brush, lx + 4.0, 36.5, true, rgba(0x93C5FD, 1.0));
+            self.draw_dir_mark(brush, lx, 25.0, 48.0, true, rgba(0x93C5FD, 1.0), cfg, &self.fmt_micro)?;
             self.draw_tabular_text(
                 &format_speed_cfg(s.down_bps, cfg),
                 &self.fmt_val_right,
-                rect(lx + 12.0, 25.0, lx + 82.0, 48.0),
+                rect(lx + ind_w, 25.0, lx + 92.0, 48.0),
                 brush,
                 white,
             )?;
@@ -1871,20 +1965,21 @@ impl Renderer {
             }
 
             let nx = gx + 3.0;
-            self.draw_arrow(brush, nx + 4.0, 21.0, true, p.down_accent);
+            let ind_w = dir_width(cfg);
+            self.draw_dir_mark(brush, nx, 9.0, 33.0, true, p.down_accent, cfg, &self.fmt_micro)?;
             self.draw_tabular_text(
                 &format_speed_cfg(s.down_bps, cfg),
                 &self.fmt_val_left,
-                rect(nx + 13.0, 9.0, nx + 98.0, 33.0),
+                rect(nx + ind_w, 9.0, nx + 98.0, 33.0),
                 brush,
                 p.text_primary,
             )?;
 
-            self.draw_arrow(brush, nx + 4.0, 41.0, false, p.up_accent);
+            self.draw_dir_mark(brush, nx, 29.0, 53.0, false, p.up_accent, cfg, &self.fmt_micro)?;
             self.draw_tabular_text(
                 &format_speed_cfg(s.up_bps, cfg),
                 &self.fmt_val_left,
-                rect(nx + 13.0, 29.0, nx + 98.0, 53.0),
+                rect(nx + ind_w, 29.0, nx + 98.0, 53.0),
                 brush,
                 p.text_primary,
             )?;
@@ -1920,12 +2015,14 @@ impl Renderer {
         let ((s1, d1, c1), (s2, d2, c2)) = net_pair(s, cfg, &base_p);
         let mid = log_w * 0.5;
         unsafe {
+            let has_stats = cfg.show_cpu || cfg.show_ram;
+            let row_cy = if has_stats { 20.5 } else { log_h * 0.5 };
             // Two sculpted circular extruded medallions for Down & Up arrows
             for (cx, is_down, col, txt, tx0, tx1) in [
                 (23.0_f32, d1, c1, &s1, 38.0_f32, mid - 6.0),
                 (mid + 16.0, d2, c2, &s2, mid + 31.0, log_w - 11.0),
             ] {
-                let cy = 20.5;
+                let cy = row_cy;
                 brush.SetColor(&with_alpha(base_p.neu_hi, 0.80));
                 self.dc_target.FillEllipse(&D2D1_ELLIPSE { point: D2D_POINT_2F { x: cx - 1.2, y: cy - 1.2 }, radiusX: 10.5, radiusY: 10.5 }, brush);
                 brush.SetColor(&with_alpha(base_p.neu_lo, 0.72));
@@ -1933,7 +2030,7 @@ impl Renderer {
                 brush.SetColor(&base_p.surface);
                 self.dc_target.FillEllipse(&D2D1_ELLIPSE { point: D2D_POINT_2F { x: cx, y: cy }, radiusX: 10.5, radiusY: 10.5 }, brush);
                 self.draw_arrow(brush, cx, cy, is_down, col);
-                self.draw_tabular_text(txt, &self.fmt_val_left, rect(tx0, 8.0, tx1, 33.0), brush, base_p.text_primary)?;
+                self.draw_tabular_text(txt, &self.fmt_val_left, rect(tx0, cy - 12.5, tx1, cy + 12.5), brush, base_p.text_primary)?;
             }
 
             // Deep recessed inset meter troughs for CPU & RAM
@@ -2017,10 +2114,13 @@ impl Renderer {
             self.dc_target.DrawRoundedRectangle(&body, brush, 1.2, None);
 
             // Plump top-row speed readout
-            self.draw_arrow(brush, 18.0, 21.0, d1, c1);
-            self.draw_tabular_text(&s1, &self.fmt_val_left, rect(29.0, 9.0, mid - 2.0, 33.0), brush, ink)?;
-            self.draw_arrow(brush, mid + 11.0, 21.0, d2, c2);
-            self.draw_tabular_text(&s2, &self.fmt_val_left, rect(mid + 22.0, 9.0, log_w - 13.0, 33.0), brush, ink)?;
+            let has_stats = cfg.show_cpu || cfg.show_ram;
+            let row_cy = if has_stats { 21.0 } else { (log_h - 1.5) * 0.5 };
+            let ind_w = dir_width(cfg);
+            self.draw_dir_mark(brush, 13.0, row_cy - 12.0, row_cy + 12.0, d1, c1, cfg, &self.fmt_micro)?;
+            self.draw_tabular_text(&s1, &self.fmt_val_left, rect(14.0 + ind_w, row_cy - 12.0, mid - 2.0, row_cy + 12.0), brush, ink)?;
+            self.draw_dir_mark(brush, mid + 6.0, row_cy - 12.0, row_cy + 12.0, d2, c2, cfg, &self.fmt_micro)?;
+            self.draw_tabular_text(&s2, &self.fmt_val_left, rect(mid + 7.0 + ind_w, row_cy - 12.0, log_w - 13.0, row_cy + 12.0), brush, ink)?;
 
             // Puffy 3D cushion pills for CPU & RAM
             if cfg.show_cpu || cfg.show_ram {
@@ -2130,11 +2230,14 @@ impl Renderer {
             self.dc_target.DrawRoundedRectangle(&body, &border_g, 1.25, None);
 
             // Crisp top readout
-            self.draw_arrow(brush, 17.0, 20.0, d1, c1);
-            self.draw_tabular_text(&s1, &self.fmt_val_left, rect(28.0, 8.0, mid - 4.0, 32.0), brush, ink)?;
-            self.draw_v_divider(brush, mid, 11.0, 29.0, with_alpha(rim_outer, 0.25));
-            self.draw_arrow(brush, mid + 11.0, 20.0, d2, c2);
-            self.draw_tabular_text(&s2, &self.fmt_val_left, rect(mid + 22.0, 8.0, log_w - 11.0, 32.0), brush, ink)?;
+            let has_stats = cfg.show_cpu || cfg.show_ram;
+            let row_cy = if has_stats { 20.0 } else { log_h * 0.5 };
+            let ind_w = dir_width(cfg);
+            self.draw_dir_mark(brush, 12.0, row_cy - 12.0, row_cy + 12.0, d1, c1, cfg, &self.fmt_micro)?;
+            self.draw_tabular_text(&s1, &self.fmt_val_left, rect(13.0 + ind_w, row_cy - 12.0, mid - 4.0, row_cy + 12.0), brush, ink)?;
+            self.draw_v_divider(brush, mid, row_cy - 9.0, row_cy + 9.0, with_alpha(rim_outer, 0.25));
+            self.draw_dir_mark(brush, mid + 6.0, row_cy - 12.0, row_cy + 12.0, d2, c2, cfg, &self.fmt_micro)?;
+            self.draw_tabular_text(&s2, &self.fmt_val_left, rect(mid + 7.0 + ind_w, row_cy - 12.0, log_w - 11.0, row_cy + 12.0), brush, ink)?;
 
             // Frosted sub-pills for CPU & RAM
             if cfg.show_cpu || cfg.show_ram {
@@ -2217,67 +2320,91 @@ impl Renderer {
                 layerOptions: windows::Win32::Graphics::Direct2D::D2D1_LAYER_OPTIONS_NONE,
             };
             self.dc_target.PushLayer(&params, &layer);
+            let has_stats = cfg.show_cpu || cfg.show_ram;
+            let ay = if has_stats { 1.0 } else { log_h / 54.0 };
             match theme {
                 BannerTheme::SoftMint => {
                     // Botanical leaves & soft arc tucked cleanly right
                     brush.SetColor(&rgba(0x4ADE80, 0.25));
-                    self.dc_target.FillEllipse(&D2D1_ELLIPSE { point: D2D_POINT_2F { x: log_w - 18.0, y: 18.0 }, radiusX: 28.0, radiusY: 22.0 }, brush);
+                    self.dc_target.FillEllipse(&D2D1_ELLIPSE { point: D2D_POINT_2F { x: log_w - 18.0, y: 18.0 * ay }, radiusX: 28.0, radiusY: 22.0 * ay.max(0.72) }, brush);
                     brush.SetColor(&rgba(0x22C55E, 0.42));
-                    self.draw_leaf(brush, log_w - 28.0, 32.0, 18.0, 8.5, -0.65);
+                    self.draw_leaf(brush, log_w - 28.0, 32.0 * ay, 18.0 * ay.max(0.75), 8.5 * ay.max(0.75), -0.65);
                     brush.SetColor(&rgba(0x16A34A, 0.35));
-                    self.draw_leaf(brush, log_w - 12.0, 22.0, 15.0, 7.0, -1.25);
-                    brush.SetColor(&rgba(0x86EFAC, 0.55));
-                    self.draw_leaf(brush, log_w - 15.0, 40.0, 14.0, 6.0, -0.2);
+                    self.draw_leaf(brush, log_w - 12.0, 22.0 * ay, 15.0 * ay.max(0.75), 7.0 * ay.max(0.75), -1.25);
+                    if has_stats {
+                        brush.SetColor(&rgba(0x86EFAC, 0.55));
+                        self.draw_leaf(brush, log_w - 15.0, 40.0, 14.0, 6.0, -0.2);
+                    }
                 }
                 BannerTheme::BlossomRose => {
                     // Soft pink cherry blossoms on right
-                    self.draw_blossom(brush, log_w - 18.0, 18.0, 11.0, rgba(0xF472B6, 0.52), rgba(0xFDF2F8, 0.90));
-                    self.draw_blossom(brush, log_w - 34.0, 38.0, 8.0, rgba(0xFB7185, 0.40), rgba(0xFFF1F2, 0.85));
-                    self.draw_blossom(brush, log_w - 8.0, 42.0, 6.0, rgba(0xEC4899, 0.38), rgba(0xFDF2F8, 0.85));
+                    self.draw_blossom(brush, log_w - 18.0, if has_stats { 18.0 } else { log_h * 0.5 }, if has_stats { 11.0 } else { 8.5 }, rgba(0xF472B6, 0.52), rgba(0xFDF2F8, 0.90));
+                    if has_stats {
+                        self.draw_blossom(brush, log_w - 34.0, 38.0, 8.0, rgba(0xFB7185, 0.40), rgba(0xFFF1F2, 0.85));
+                        self.draw_blossom(brush, log_w - 8.0, 42.0, 6.0, rgba(0xEC4899, 0.38), rgba(0xFDF2F8, 0.85));
+                    } else {
+                        self.draw_blossom(brush, log_w - 35.0, log_h * 0.62, 5.5, rgba(0xFB7185, 0.40), rgba(0xFFF1F2, 0.85));
+                    }
                 }
                 BannerTheme::WarmSand => {
                     // Warm cream sakura branch & falling petals
                     brush.SetColor(&rgba(0xB07D62, 0.35));
-                    self.dc_target.DrawLine(D2D_POINT_2F { x: log_w - 58.0, y: 0.0 }, D2D_POINT_2F { x: log_w - 6.0, y: 26.0 }, brush, 1.8, Some(&self.stroke_style));
-                    self.draw_blossom(brush, log_w - 28.0, 14.0, 8.5, rgba(0xF4A28C, 0.65), rgba(0xFFF8F0, 0.90));
-                    self.draw_blossom(brush, log_w - 12.0, 24.0, 6.5, rgba(0xE88D72, 0.55), rgba(0xFFF8F0, 0.90));
-                    self.draw_leaf(brush, log_w - 42.0, 38.0, 5.5, 2.5, 0.5);
-                    self.draw_leaf(brush, log_w - 18.0, 44.0, 4.5, 2.0, -0.4);
+                    self.dc_target.DrawLine(D2D_POINT_2F { x: log_w - 58.0, y: 0.0 }, D2D_POINT_2F { x: log_w - 6.0, y: 26.0 * ay.max(0.75) }, brush, 1.8, Some(&self.stroke_style));
+                    self.draw_blossom(brush, log_w - 28.0, 14.0 * ay.max(0.85), if has_stats { 8.5 } else { 7.0 }, rgba(0xF4A28C, 0.65), rgba(0xFFF8F0, 0.90));
+                    self.draw_blossom(brush, log_w - 12.0, 24.0 * ay.max(0.82), if has_stats { 6.5 } else { 5.2 }, rgba(0xE88D72, 0.55), rgba(0xFFF8F0, 0.90));
+                    if has_stats {
+                        self.draw_leaf(brush, log_w - 42.0, 38.0, 5.5, 2.5, 0.5);
+                        self.draw_leaf(brush, log_w - 18.0, 44.0, 4.5, 2.0, -0.4);
+                    } else {
+                        self.draw_leaf(brush, log_w - 42.0, 24.0, 4.5, 2.0, 0.5);
+                    }
                 }
                 BannerTheme::Starlight => {
                     // Crescent moon + tiny ringed planet + twinkling stars
+                    let moon_y = if has_stats { 18.0 } else { log_h * 0.5 };
+                    let moon_r = if has_stats { 9.0 } else { 7.2 };
                     brush.SetColor(&rgba(0xFDE047, 0.88));
-                    self.dc_target.FillEllipse(&D2D1_ELLIPSE { point: D2D_POINT_2F { x: log_w - 22.0, y: 18.0 }, radiusX: 9.0, radiusY: 9.0 }, brush);
+                    self.dc_target.FillEllipse(&D2D1_ELLIPSE { point: D2D_POINT_2F { x: log_w - 22.0, y: moon_y }, radiusX: moon_r, radiusY: moon_r }, brush);
                     brush.SetColor(&rgba(0x23283D, 1.0));
-                    self.dc_target.FillEllipse(&D2D1_ELLIPSE { point: D2D_POINT_2F { x: log_w - 18.0, y: 15.5 }, radiusX: 8.2, radiusY: 8.2 }, brush);
-                    // Ringed planet
-                    brush.SetColor(&rgba(0xF59E0B, 0.65));
-                    self.dc_target.FillEllipse(&D2D1_ELLIPSE { point: D2D_POINT_2F { x: log_w - 36.0, y: 39.0 }, radiusX: 6.0, radiusY: 6.0 }, brush);
-                    brush.SetColor(&rgba(0xFDE68A, 0.55));
-                    self.dc_target.DrawEllipse(&D2D1_ELLIPSE { point: D2D_POINT_2F { x: log_w - 36.0, y: 39.0 }, radiusX: 11.0, radiusY: 2.8 }, brush, 1.1, None);
-                    // Stars
-                    for (sx, sy, sr) in [(log_w - 48.0, 12.0, 1.4_f32), (log_w - 12.0, 38.0, 1.3), (log_w - 64.0, 42.0, 1.1), (log_w - 88.0, 10.0, 1.1), (log_w - 14.0, 28.0, 0.9)] {
-                        brush.SetColor(&rgba(0xFEF08A, 0.78));
-                        self.dc_target.FillEllipse(&D2D1_ELLIPSE { point: D2D_POINT_2F { x: sx, y: sy }, radiusX: sr, radiusY: sr }, brush);
+                    self.dc_target.FillEllipse(&D2D1_ELLIPSE { point: D2D_POINT_2F { x: log_w - 18.0 - (1.0 - moon_r / 9.0) * 1.5, y: moon_y - 2.2 }, radiusX: moon_r * 0.91, radiusY: moon_r * 0.91 }, brush);
+                    if has_stats {
+                        // Ringed planet
+                        brush.SetColor(&rgba(0xF59E0B, 0.65));
+                        self.dc_target.FillEllipse(&D2D1_ELLIPSE { point: D2D_POINT_2F { x: log_w - 36.0, y: 39.0 }, radiusX: 6.0, radiusY: 6.0 }, brush);
+                        brush.SetColor(&rgba(0xFDE68A, 0.55));
+                        self.dc_target.DrawEllipse(&D2D1_ELLIPSE { point: D2D_POINT_2F { x: log_w - 36.0, y: 39.0 }, radiusX: 11.0, radiusY: 2.8 }, brush, 1.1, None);
+                        for (sx, sy, sr) in [(log_w - 48.0, 12.0, 1.4_f32), (log_w - 12.0, 38.0, 1.3), (log_w - 64.0, 42.0, 1.1), (log_w - 88.0, 10.0, 1.1), (log_w - 14.0, 28.0, 0.9)] {
+                            brush.SetColor(&rgba(0xFEF08A, 0.78));
+                            self.dc_target.FillEllipse(&D2D1_ELLIPSE { point: D2D_POINT_2F { x: sx, y: sy }, radiusX: sr, radiusY: sr }, brush);
+                        }
+                    } else {
+                        for (sx, sy, sr) in [(log_w - 42.0, 11.0, 1.3_f32), (log_w - 52.0, 22.0, 1.0), (log_w - 8.0, 25.0, 0.9)] {
+                            brush.SetColor(&rgba(0xFEF08A, 0.78));
+                            self.dc_target.FillEllipse(&D2D1_ELLIPSE { point: D2D_POINT_2F { x: sx, y: sy }, radiusX: sr, radiusY: sr }, brush);
+                        }
                     }
                 }
             }
             self.dc_target.PopLayer();
             core::mem::ManuallyDrop::drop(&mut params.geometricMask);
 
-            // Clean 2×2 text readout (left column: Up/CPU, right column: Down/RAM)
-            let (top_l, top_v1, top_r, top_v2) = if cfg.swap_up_down {
-                ("↑", format_speed_cfg(s.up_bps, cfg), "↓", format_speed_cfg(s.down_bps, cfg))
-            } else {
-                ("↓", format_speed_cfg(s.down_bps, cfg), "↑", format_speed_cfg(s.up_bps, cfg))
+            // Clean 2×2 text readout (or crisp vertically centered 1×2 row when CPU & RAM are off)
+            let (l1, top_v1, l2, top_v2) = match (cfg.swap_up_down, cfg.use_text_labels) {
+                (true, true) => ("UP", format_speed_cfg(s.up_bps, cfg), "DN", format_speed_cfg(s.down_bps, cfg)),
+                (false, true) => ("DN", format_speed_cfg(s.down_bps, cfg), "UP", format_speed_cfg(s.up_bps, cfg)),
+                (true, false) => ("↑", format_speed_cfg(s.up_bps, cfg), "↓", format_speed_cfg(s.down_bps, cfg)),
+                (false, false) => ("↓", format_speed_cfg(s.down_bps, cfg), "↑", format_speed_cfg(s.up_bps, cfg)),
             };
+            let lbl_w = if cfg.use_text_labels { 22.0 } else { 11.0 };
             let text_w = log_w - 46.0;
             let col_w = text_w * 0.5;
+            let top_y = if has_stats { 7.0 } else { (log_h - 20.0) * 0.5 };
+            let bot_y = top_y + 20.0;
             // Top row: Speeds
-            self.draw_tabular_text(top_l, &self.fmt_micro, rect(11.0, 7.0, 22.0, 27.0), brush, muted)?;
-            self.draw_tabular_text(&top_v1, &self.fmt_val_left, rect(21.0, 7.0, 11.0 + col_w, 27.0), brush, ink)?;
-            self.draw_tabular_text(top_r, &self.fmt_micro, rect(14.0 + col_w, 7.0, 25.0 + col_w, 27.0), brush, muted)?;
-            self.draw_tabular_text(&top_v2, &self.fmt_val_left, rect(24.0 + col_w, 7.0, log_w - 30.0, 27.0), brush, ink)?;
+            self.draw_tabular_text(l1, &self.fmt_micro, rect(11.0, top_y, 11.0 + lbl_w, bot_y), brush, muted)?;
+            self.draw_tabular_text(&top_v1, &self.fmt_val_left, rect(10.0 + lbl_w, top_y, 11.0 + col_w, bot_y), brush, ink)?;
+            self.draw_tabular_text(l2, &self.fmt_micro, rect(14.0 + col_w, top_y, 14.0 + col_w + lbl_w, bot_y), brush, muted)?;
+            self.draw_tabular_text(&top_v2, &self.fmt_val_left, rect(13.0 + col_w + lbl_w, top_y, log_w - 30.0, bot_y), brush, ink)?;
 
             // Bottom row: CPU & RAM
             if cfg.show_cpu {
@@ -2636,11 +2763,11 @@ impl Renderer {
             }
         };
 
+        let brush = self.brush.clone();
         unsafe {
             self.dc_target.BindDC(dib_hdc, &bind_rect)?;
             self.dc_target.BeginDraw();
             self.dc_target.Clear(Some(&bg));
-            let brush = self.dc_target.CreateSolidColorBrush(&text_hi, None)?;
 
             // Persistent Left Sidebar background & vertical hairline divider
             brush.SetColor(&sidebar_bg);
@@ -2686,7 +2813,14 @@ impl Renderer {
 
             // Right Content Header
             let (page_title, page_sub) = match tab {
-                0 => ("Skins", "15 procedural Direct2D skins for your floating desktop widget"),
+                0 => (
+                    "Skins",
+                    if cfg.render_mode == crate::config::RenderMode::Gdi {
+                        "GDI (Lite) active — clicking any styled skin switches to Direct2D automatically"
+                    } else {
+                        "15 procedural Direct2D skins with live CPU, RAM & network speed previews"
+                    },
+                ),
                 1 => ("Display & Units", "Format network speeds, decimals, metrics, and window behavior"),
                 2 => ("Taskbar Strip", "Customize the compact strip docked beside the Windows system tray"),
                 3 => ("Typography", "Choose font family, size, weight, and style for the main widget"),
@@ -2698,6 +2832,23 @@ impl Renderer {
 
             match tab {
                 0 => {
+                    // Always preview full layout (CPU + RAM + Auto unit) on Skins gallery cards
+                    // so users can see every skin's real bars, gauges, and live speed values!
+                    let mut preview_cfg = cfg.clone();
+                    preview_cfg.show_cpu = true;
+                    preview_cfg.show_ram = true;
+                    if preview_cfg.units == crate::config::UnitMode::Mb
+                        && snapshot.down_bps < 512.0 * 1024.0
+                        && snapshot.up_bps < 512.0 * 1024.0
+                    {
+                        preview_cfg.units = crate::config::UnitMode::Auto;
+                    }
+                    let mut preview_snap = snapshot.clone();
+                    if preview_snap.down_bps < 10.0 && preview_snap.up_bps < 10.0 {
+                        preview_snap.down_bps = 1_480_000.0;
+                        preview_snap.up_bps = 342_000.0;
+                    }
+
                     // 3 × 5 Skin Gallery Grid (15 crisp live previews)
                     let gap = 10.0_f32;
                     let card_w = (w - gap * 2.0) / 3.0;
@@ -2723,7 +2874,7 @@ impl Renderer {
                         }
 
                         // Scaled live preview inside card
-                        let (sw, sh) = Self::logical_size_with_cfg(skin, cfg);
+                        let (sw, sh) = Self::logical_size_with_cfg(skin, &preview_cfg);
                         let fit = ((card_w - 20.0) / sw).min(52.0 / sh).min(0.92);
                         let ox = x + (card_w - sw * fit) * 0.5;
                         let oy = y + 8.0 + (52.0 - sh * fit) * 0.5;
@@ -2731,7 +2882,7 @@ impl Renderer {
                         let mut prev_xform = windows_numerics::Matrix3x2::identity();
                         self.dc_target.GetTransform(&mut prev_xform);
                         self.dc_target.SetTransform(&windows_numerics::Matrix3x2 { m11: fit, m12: 0.0, m21: 0.0, m22: fit, m31: ox, m32: oy });
-                        self.draw_skin_at(&brush, skin, sw, sh, cfg, snapshot, &preview_palette, preview_palette.surface, preview_palette.border)?;
+                        self.draw_skin_at(&brush, skin, sw, sh, &preview_cfg, &preview_snap, &preview_palette, preview_palette.surface, preview_palette.border)?;
                         self.dc_target.SetTransform(&prev_xform);
 
                         self.draw_tabular_text(skin.label(), &self.ui_micro, rect(x + 11.0, y + card_h - 23.0, x + card_w - 10.0, y + card_h - 9.0), &brush, if active { accent } else { text_hi })?;
@@ -2740,43 +2891,47 @@ impl Renderer {
                 }
                 1 => {
                     // Display & Units Tab
-                    draw_panel(&self.dc_target, &brush, x0, 72.0, w, 48.0, 9.0);
-                    self.draw_tabular_text("FORMAT PREVIEW", &self.fmt_micro, rect(x0 + 16.0, 72.0, x0 + 132.0, 120.0), &brush, text_lo)?;
+                    draw_panel(&self.dc_target, &brush, x0, 68.0, w, 44.0, 9.0);
+                    self.draw_tabular_text("FORMAT PREVIEW", &self.fmt_micro, rect(x0 + 16.0, 68.0, x0 + 132.0, 112.0), &brush, text_lo)?;
                     let ex_down = format_speed_cfg(12_845_000.0, cfg);
                     let ex_up = format_speed_cfg(842_300.0, cfg);
+                    let (ld, lu) = if cfg.use_text_labels { ("DN", "UP") } else { ("↓", "↑") };
                     let sample_line = if cfg.swap_up_down {
-                        format!("↑ {ex_up}    ↓ {ex_down}    ·    CPU {:.0}%    RAM {:.0}%", snapshot.cpu_pct, snapshot.ram_pct)
+                        format!("{lu} {ex_up}    {ld} {ex_down}    ·    CPU {:.0}%    RAM {:.0}%", snapshot.cpu_pct, snapshot.ram_pct)
                     } else {
-                        format!("↓ {ex_down}    ↑ {ex_up}    ·    CPU {:.0}%    RAM {:.0}%", snapshot.cpu_pct, snapshot.ram_pct)
+                        format!("{ld} {ex_down}    {lu} {ex_up}    ·    CPU {:.0}%    RAM {:.0}%", snapshot.cpu_pct, snapshot.ram_pct)
                     };
-                    self.draw_tabular_text(&sample_line, &self.ui_title, rect(x0 + 128.0, 72.0, right - 16.0, 120.0), &brush, text_hi)?;
+                    self.draw_tabular_text(&sample_line, &self.ui_title, rect(x0 + 128.0, 68.0, right - 16.0, 112.0), &brush, text_hi)?;
 
-                    let c1_y = 132.0;
-                    draw_panel(&self.dc_target, &brush, x0, c1_y, w, 62.0, 9.0);
-                    self.draw_tabular_text("Floating Main Window", &self.ui_body, rect(x0 + 16.0, c1_y + 10.0, x0 + 236.0, c1_y + 34.0), &brush, text_hi)?;
-                    self.draw_tabular_text("Show desktop widget with selected skin", &self.ui_micro, rect(x0 + 16.0, c1_y + 32.0, x0 + 244.0, c1_y + 52.0), &brush, text_lo)?;
-                    self.draw_tabular_text("Show in Main:", &self.ui_micro, rect(right - 258.0, c1_y + 18.0, right - 172.0, c1_y + 44.0), &brush, text_lo)?;
+                    let c1_y = 122.0;
+                    draw_panel(&self.dc_target, &brush, x0, c1_y, w, 58.0, 9.0);
+                    self.draw_tabular_text("Main Window", &self.ui_body, rect(x0 + 16.0, c1_y + 8.0, x0 + 196.0, c1_y + 30.0), &brush, text_hi)?;
+                    self.draw_tabular_text("Floating desktop monitor widget", &self.ui_micro, rect(x0 + 16.0, c1_y + 29.0, x0 + 200.0, c1_y + 48.0), &brush, text_lo)?;
+                    self.draw_tabular_text("Rendering:", &self.ui_micro, rect(right - 262.0, c1_y + 16.0, right - 190.0, c1_y + 42.0), &brush, text_lo)?;
 
-                    let c2_y = 206.0;
-                    draw_panel(&self.dc_target, &brush, x0, c2_y, w, 186.0, 9.0);
-                    self.draw_tabular_text("Unit Scale", &self.ui_body, rect(x0 + 16.0, c2_y + 10.0, x0 + 96.0, c2_y + 44.0), &brush, text_hi)?;
-                    self.draw_tabular_text("Bytes / Bits", &self.ui_body, rect(right - 294.0, c2_y + 10.0, right - 212.0, c2_y + 44.0), &brush, text_hi)?;
-                    self.draw_h_divider(&brush, x0 + 16.0, right - 16.0, c2_y + 50.0, p.divider);
-                    self.draw_tabular_text("Decimal Places (after .)", &self.ui_body, rect(x0 + 16.0, c2_y + 58.0, x0 + 190.0, c2_y + 92.0), &brush, text_hi)?;
-                    self.draw_h_divider(&brush, x0 + 16.0, right - 16.0, c2_y + 98.0, p.divider);
-                    self.draw_tabular_text("Show Unit Label", &self.ui_body, rect(x0 + 16.0, c2_y + 108.0, x0 + 220.0, c2_y + 138.0), &brush, text_hi)?;
-                    self.draw_tabular_text("Short Unit (K/M/G)", &self.ui_body, rect(x0 + 320.0, c2_y + 108.0, right - 66.0, c2_y + 138.0), &brush, text_hi)?;
-                    self.draw_tabular_text("Space Before Unit", &self.ui_body, rect(x0 + 16.0, c2_y + 144.0, x0 + 220.0, c2_y + 174.0), &brush, text_hi)?;
-                    self.draw_tabular_text("Swap ↑ / ↓ Order", &self.ui_body, rect(x0 + 320.0, c2_y + 144.0, right - 66.0, c2_y + 174.0), &brush, text_hi)?;
+                    let c2_y = 190.0;
+                    draw_panel(&self.dc_target, &brush, x0, c2_y, w, 222.0, 9.0);
+                    self.draw_tabular_text("Unit Scale", &self.ui_body, rect(x0 + 16.0, c2_y + 8.0, x0 + 96.0, c2_y + 40.0), &brush, text_hi)?;
+                    self.draw_tabular_text("Bytes / Bits", &self.ui_body, rect(right - 294.0, c2_y + 8.0, right - 212.0, c2_y + 40.0), &brush, text_hi)?;
+                    self.draw_h_divider(&brush, x0 + 16.0, right - 16.0, c2_y + 46.0, p.divider);
+                    self.draw_tabular_text("Decimal Places (after .)", &self.ui_body, rect(x0 + 16.0, c2_y + 54.0, x0 + 190.0, c2_y + 86.0), &brush, text_hi)?;
+                    self.draw_h_divider(&brush, x0 + 16.0, right - 16.0, c2_y + 92.0, p.divider);
+                    self.draw_tabular_text("Show Unit Label", &self.ui_body, rect(x0 + 16.0, c2_y + 100.0, x0 + 220.0, c2_y + 130.0), &brush, text_hi)?;
+                    self.draw_tabular_text("Short Unit (K/M/G)", &self.ui_body, rect(x0 + 320.0, c2_y + 100.0, right - 66.0, c2_y + 130.0), &brush, text_hi)?;
+                    self.draw_tabular_text("Space Before Unit", &self.ui_body, rect(x0 + 16.0, c2_y + 134.0, x0 + 220.0, c2_y + 164.0), &brush, text_hi)?;
+                    self.draw_tabular_text("Swap ↑ / ↓ Order", &self.ui_body, rect(x0 + 320.0, c2_y + 134.0, right - 66.0, c2_y + 164.0), &brush, text_hi)?;
+                    self.draw_h_divider(&brush, x0 + 16.0, right - 16.0, c2_y + 172.0, p.divider);
+                    self.draw_tabular_text("Speed Labels", &self.ui_body, rect(x0 + 16.0, c2_y + 180.0, x0 + 130.0, c2_y + 212.0), &brush, text_hi)?;
 
-                    let c3_y = 404.0;
-                    draw_panel(&self.dc_target, &brush, x0, c3_y, w, 162.0, 9.0);
-                    self.draw_tabular_text("Lock Floating Position", &self.ui_body, rect(x0 + 16.0, c3_y + 10.0, x0 + 220.0, c3_y + 42.0), &brush, text_hi)?;
-                    self.draw_tabular_text("Auto-hide on Fullscreen", &self.ui_body, rect(x0 + 320.0, c3_y + 10.0, right - 66.0, c3_y + 42.0), &brush, text_hi)?;
-                    self.draw_tabular_text("Launch at Startup", &self.ui_body, rect(x0 + 16.0, c3_y + 46.0, x0 + 220.0, c3_y + 78.0), &brush, text_hi)?;
-                    self.draw_h_divider(&brush, x0 + 16.0, right - 16.0, c3_y + 84.0, p.divider);
-                    self.draw_tabular_text("Refresh Rate", &self.ui_body, rect(x0 + 16.0, c3_y + 92.0, x0 + 130.0, c3_y + 120.0), &brush, text_hi)?;
-                    self.draw_tabular_text("Opacity", &self.ui_body, rect(x0 + 16.0, c3_y + 125.0, x0 + 130.0, c3_y + 153.0), &brush, text_hi)?;
+                    let c3_y = 422.0;
+                    draw_panel(&self.dc_target, &brush, x0, c3_y, w, 156.0, 9.0);
+                    self.draw_tabular_text("Main Metrics", &self.ui_body, rect(x0 + 16.0, c3_y + 8.0, x0 + 130.0, c3_y + 40.0), &brush, text_hi)?;
+                    self.draw_tabular_text("Lock Floating Position", &self.ui_body, rect(x0 + 320.0, c3_y + 8.0, right - 66.0, c3_y + 40.0), &brush, text_hi)?;
+                    self.draw_tabular_text("Launch at Startup", &self.ui_body, rect(x0 + 16.0, c3_y + 43.0, x0 + 220.0, c3_y + 73.0), &brush, text_hi)?;
+                    self.draw_tabular_text("Auto-hide on Fullscreen", &self.ui_body, rect(x0 + 320.0, c3_y + 43.0, right - 66.0, c3_y + 73.0), &brush, text_hi)?;
+                    self.draw_h_divider(&brush, x0 + 16.0, right - 16.0, c3_y + 78.0, p.divider);
+                    self.draw_tabular_text("Refresh Rate", &self.ui_body, rect(x0 + 16.0, c3_y + 86.0, x0 + 130.0, c3_y + 114.0), &brush, text_hi)?;
+                    self.draw_tabular_text("Opacity", &self.ui_body, rect(x0 + 16.0, c3_y + 118.0, x0 + 130.0, c3_y + 146.0), &brush, text_hi)?;
                 }
                 2 => {
                     // Taskbar Strip Customization Tab
@@ -3334,6 +3489,26 @@ impl Renderer {
         }
     }
 
+    unsafe fn draw_dir_mark(
+        &self,
+        brush: &ID2D1SolidColorBrush,
+        x: f32,
+        y0: f32,
+        y1: f32,
+        down: bool,
+        color: D2D1_COLOR_F,
+        cfg: &Config,
+        fmt: &IDWriteTextFormat,
+    ) -> Result<()> {
+        if cfg.use_text_labels {
+            let lbl = if down { "DN" } else { "UP" };
+            unsafe { self.draw_tabular_text(lbl, fmt, rect(x, y0, x + 22.0, y1), brush, color) }
+        } else {
+            unsafe { self.draw_arrow(brush, x + 4.0, (y0 + y1) * 0.5, down, color) };
+            Ok(())
+        }
+    }
+
     unsafe fn draw_arrow(
         &self,
         brush: &ID2D1SolidColorBrush,
@@ -3429,6 +3604,123 @@ const fn rect(left: f32, top: f32, right: f32, bottom: f32) -> D2D_RECT_F {
         right,
         bottom,
     }
+}
+
+#[inline]
+const fn dir_width(cfg: &Config) -> f32 {
+    if cfg.use_text_labels { 22.0 } else { ARROW_BOX_W_DIP }
+}
+
+/// Fast FNV-1a dirty-check key so idle ticks with identical displayed values
+/// skip Direct2D rasterization & `UpdateLayeredWindow` completely.
+struct KeyHasher(u64);
+impl KeyHasher {
+    const fn new() -> Self {
+        Self(0xcbf29ce484222325)
+    }
+    #[inline]
+    fn write_u64(&mut self, v: u64) {
+        self.0 ^= v;
+        self.0 = self.0.wrapping_mul(0x100000001b3);
+    }
+    #[inline]
+    fn write_str(&mut self, s: &str) {
+        for &b in s.as_bytes() {
+            self.0 ^= b as u64;
+            self.0 = self.0.wrapping_mul(0x100000001b3);
+        }
+        self.write_u64(0xFF);
+    }
+    #[inline]
+    fn finish(self) -> u64 {
+        self.0
+    }
+}
+
+fn hash_common_cfg(h: &mut KeyHasher, cfg: &Config) {
+    h.write_u64(cfg.skin as u64);
+    h.write_u64(cfg.theme as u64);
+    h.write_u64(cfg.color_style as u64);
+    h.write_u64(cfg.units as u64);
+    h.write_u64(cfg.unit_bytes as u64);
+    h.write_u64(cfg.decimal_places as u64);
+    h.write_u64(cfg.show_unit as u64);
+    h.write_u64(cfg.short_unit as u64);
+    h.write_u64(cfg.space_before_unit as u64);
+    h.write_u64(cfg.swap_up_down as u64);
+    h.write_u64(cfg.use_text_labels as u64);
+    h.write_u64(cfg.font_weight as u64);
+    h.write_u64(cfg.font_italic as u64);
+    h.write_u64((cfg.font_size * 10.0).round() as i32 as u64);
+    h.write_str(&cfg.font_family);
+    h.write_u64(cfg.opacity as u64);
+}
+
+fn compute_widget_key(
+    pos_x: i32,
+    pos_y: i32,
+    cfg: &Config,
+    s: &Snapshot,
+    hovered: bool,
+    dpi: u32,
+) -> u64 {
+    let mut h = KeyHasher::new();
+    h.write_u64(pos_x as u64);
+    h.write_u64(pos_y as u64);
+    h.write_u64(dpi as u64);
+    h.write_u64(hovered as u64);
+    h.write_u64(cfg.show_cpu as u64);
+    h.write_u64(cfg.show_ram as u64);
+    hash_common_cfg(&mut h, cfg);
+    h.write_str(&format_speed_cfg(s.down_bps, cfg));
+    h.write_str(&format_speed_cfg(s.up_bps, cfg));
+    if cfg.show_cpu {
+        h.write_u64(s.cpu_pct.round() as i32 as u64);
+    }
+    if cfg.show_ram {
+        h.write_u64(s.ram_pct.round() as i32 as u64);
+    }
+    if matches!(cfg.skin, SkinKind::VerticalCard | SkinKind::ClassicGrid | SkinKind::BlueprintHud | SkinKind::RadialGauges) {
+        h.write_str(&s.active_adapter);
+        h.write_str(&format_bytes(s.session_rx));
+        h.write_str(&format_bytes(s.session_tx));
+    }
+    h.finish()
+}
+
+fn compute_tb_key(
+    pos_x: i32,
+    pos_y: i32,
+    cfg: &Config,
+    s: &Snapshot,
+    hovered: bool,
+    dark_taskbar: bool,
+    dpi: u32,
+) -> u64 {
+    let mut h = KeyHasher::new();
+    h.write_u64(pos_x as u64);
+    h.write_u64(pos_y as u64);
+    h.write_u64(dpi as u64);
+    h.write_u64(hovered as u64);
+    h.write_u64(dark_taskbar as u64);
+    h.write_u64(cfg.taskbar_layout as u64);
+    h.write_u64(cfg.taskbar_bg_mode as u64);
+    h.write_u64(cfg.taskbar_color_mode as u64);
+    h.write_u64(cfg.taskbar_show_border as u64);
+    h.write_u64(cfg.taskbar_show_meters as u64);
+    h.write_u64(cfg.taskbar_show_cpu as u64);
+    h.write_u64(cfg.taskbar_show_ram as u64);
+    h.write_u64((cfg.taskbar_font_size * 10.0).round() as i32 as u64);
+    hash_common_cfg(&mut h, cfg);
+    h.write_str(&format_speed_cfg(s.down_bps, cfg));
+    h.write_str(&format_speed_cfg(s.up_bps, cfg));
+    if cfg.taskbar_show_cpu {
+        h.write_u64(s.cpu_pct.round() as i32 as u64);
+    }
+    if cfg.taskbar_show_ram {
+        h.write_u64(s.ram_pct.round() as i32 as u64);
+    }
+    h.finish()
 }
 
 fn truncate_chars(s: &str, max_chars: usize) -> String {
