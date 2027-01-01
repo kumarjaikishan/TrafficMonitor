@@ -6,8 +6,10 @@ use crate::metrics::{MetricsCollector, format_bytes, format_speed_cfg};
 use crate::renderer::{Renderer, create_tray_icon, pixel_size};
 use crate::taskbar;
 use crate::theme::system_uses_dark_theme;
+use crate::updater::{self, ReleaseInfo, UpdateStatus};
 use std::cell::RefCell;
 use std::ptr;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, Ordering};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
@@ -23,16 +25,17 @@ use windows::Win32::UI::Shell::{
     Shell_NotifyIconW, ShellExecuteW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyIcon, DestroyMenu,
-    DispatchMessageW, GetCursorPos, GetMessageW, GetWindowRect, HICON, HWND_TOPMOST, KillTimer,
-    LoadCursorW, MF_CHECKED, MF_GRAYED, MF_POPUP, MF_SEPARATOR, MF_STRING, MF_UNCHECKED, MSG,
-    PostMessageW, PostQuitMessage, RegisterClassExW, RegisterWindowMessageW, SW_HIDE,
-    SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SetForegroundWindow, SetTimer,
-    SetWindowPos, ShowWindow, TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_RETURNCMD, TPM_RIGHTBUTTON,
-    TrackPopupMenuEx, TranslateMessage, WM_APP, WM_CONTEXTMENU, WM_DESTROY, WM_DISPLAYCHANGE,
-    WM_DPICHANGED, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_NULL,
-    WM_RBUTTONUP, WM_SETTINGCHANGE, WM_TIMER, WNDCLASSEXW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
-    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, CS_DBLCLKS,
+    AppendMenuW, CS_DBLCLKS, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyIcon,
+    DestroyMenu, DispatchMessageW, GetCursorPos, GetMessageW, GetWindowRect, HICON, HWND_TOPMOST,
+    IDYES, KillTimer, LoadCursorW, MB_ICONERROR, MB_ICONINFORMATION, MB_OK, MB_YESNO, MF_CHECKED,
+    MF_GRAYED, MF_POPUP, MF_SEPARATOR, MF_STRING, MF_UNCHECKED, MSG, MessageBoxW, PostMessageW,
+    PostQuitMessage, RegisterClassExW, RegisterWindowMessageW, SW_HIDE, SWP_NOACTIVATE,
+    SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SetForegroundWindow, SetTimer, SetWindowPos,
+    ShowWindow, TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenuEx,
+    TranslateMessage, WM_APP, WM_CONTEXTMENU, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED,
+    WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_NULL, WM_RBUTTONUP,
+    WM_SETTINGCHANGE, WM_TIMER, WNDCLASSEXW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+    WS_EX_TOPMOST, WS_POPUP,
 };
 use windows::core::{PCWSTR, w};
 
@@ -40,6 +43,9 @@ const CLASS_NAME: PCWSTR = w!("TrafficMonitorRsClass");
 const TASKBAR_CLASS_NAME: PCWSTR = w!("TrafficMonitorRsTaskbarClass");
 const TIMER_TICK_ID: usize = 1;
 const WM_TRAYICON: u32 = WM_APP + 1;
+const WM_UPDATE_STATUS: u32 = WM_APP + 2;
+const WM_STARTUP_UPDATE: u32 = WM_APP + 3;
+const WM_DOWNLOAD_DONE: u32 = WM_APP + 4;
 const TRAY_ICON_ID: u32 = 1;
 
 // Menu command IDs
@@ -86,7 +92,11 @@ struct AppState {
     drag_offset_y: i32,
     hidden_by_fullscreen: bool,
     iface_luids: Vec<u64>,
+    update_status: UpdateStatus,
 }
+
+static PENDING_UPDATE: Mutex<Option<UpdateStatus>> = Mutex::new(None);
+static PENDING_DOWNLOAD: Mutex<Option<Result<(), String>>> = Mutex::new(None);
 
 static TASKBAR_CREATED_MSG: AtomicU32 = AtomicU32::new(0);
 static SHOW_WIDGET_MSG: AtomicU32 = AtomicU32::new(0);
@@ -194,6 +204,7 @@ pub fn run(open_gallery_on_start: bool) -> windows::core::Result<()> {
         drag_offset_y: 0,
         hidden_by_fullscreen: false,
         iface_luids: Vec::new(),
+        update_status: UpdateStatus::Idle,
     };
 
     APP.with(|cell| {
@@ -249,14 +260,32 @@ pub fn run(open_gallery_on_start: bool) -> windows::core::Result<()> {
         }
     });
 
+    let check_on_start = APP.with(|cell| {
+        cell.try_borrow()
+            .ok()
+            .and_then(|g| g.as_ref().map(|s| s.cfg.check_updates_on_start))
+            .unwrap_or(false)
+    });
+    if check_on_start {
+        APP.with(|cell| {
+            if let Ok(mut g) = cell.try_borrow_mut()
+                && let Some(st) = g.as_mut()
+            {
+                st.update_status = UpdateStatus::Checking;
+            }
+        });
+        spawn_update_check(hwnd, true);
+    }
+
     if open_gallery_on_start {
         let snapshot = APP.with(|cell| {
-            cell.try_borrow()
-                .ok()
-                .and_then(|g| g.as_ref().map(|s| (s.cfg.clone(), s.metrics.snapshot.clone())))
+            cell.try_borrow().ok().and_then(|g| {
+                g.as_ref()
+                    .map(|s| (s.cfg.clone(), s.metrics.snapshot.clone(), s.update_status.clone()))
+            })
         });
-        if let Some((cfg, snap)) = snapshot {
-            gallery::open_or_focus(cfg, snap, 0, on_gallery_action);
+        if let Some((cfg, snap, upd)) = snapshot {
+            gallery::open_or_focus(cfg, snap, upd, 0, on_gallery_action);
         }
     }
 
@@ -422,7 +451,11 @@ impl AppState {
             self.render();
         }
         self.update_taskbar();
-        gallery::sync_state(self.cfg.clone(), self.metrics.snapshot.clone());
+        gallery::sync_state(
+            self.cfg.clone(),
+            self.metrics.snapshot.clone(),
+            self.update_status.clone(),
+        );
         self.update_tray_icon();
     }
 
@@ -590,6 +623,7 @@ impl AppState {
                 gallery::open_or_focus(
                     self.cfg.clone(),
                     self.metrics.snapshot.clone(),
+                    self.update_status.clone(),
                     0,
                     on_gallery_action,
                 );
@@ -598,7 +632,11 @@ impl AppState {
                 self.cfg.show_taskbar_wnd = !self.cfg.show_taskbar_wnd;
                 self.cfg.save();
                 self.update_taskbar();
-                gallery::sync_state(self.cfg.clone(), self.metrics.snapshot.clone());
+                gallery::sync_state(
+                    self.cfg.clone(),
+                    self.metrics.snapshot.clone(),
+                    self.update_status.clone(),
+                );
             }
             IDM_IFACE_ALL => {
                 self.cfg.selected_interface_luid = None;
@@ -763,6 +801,21 @@ fn on_gallery_action(action: GalleryAction) {
                     st.cfg.font_family = fam;
                     need_reposition = true;
                 }
+                GalleryAction::ToggleAutoCheckUpdates => {
+                    st.cfg.check_updates_on_start = !st.cfg.check_updates_on_start;
+                }
+                GalleryAction::CheckUpdatesNow => {
+                    if !matches!(st.update_status, UpdateStatus::Checking | UpdateStatus::Downloading) {
+                        st.update_status = UpdateStatus::Checking;
+                        spawn_update_check(st.hwnd, false);
+                    }
+                }
+                GalleryAction::InstallUpdateNow => {
+                    if let UpdateStatus::Available(info) = st.update_status.clone() {
+                        st.update_status = UpdateStatus::Downloading;
+                        spawn_update_install(st.hwnd, info);
+                    }
+                }
             }
             st.cfg.save();
             if st.cfg.widget_visible && !st.hidden_by_fullscreen {
@@ -773,7 +826,11 @@ fn on_gallery_action(action: GalleryAction) {
                 }
             }
             st.update_taskbar();
-            gallery::sync_state(st.cfg.clone(), st.metrics.snapshot.clone());
+            gallery::sync_state(
+                st.cfg.clone(),
+                st.metrics.snapshot.clone(),
+                st.update_status.clone(),
+            );
         }
     });
 }
@@ -968,6 +1025,76 @@ unsafe fn append_submenu(
     }
 }
 
+fn spawn_update_check(hwnd: HWND, is_startup: bool) {
+    let hwnd_raw = hwnd.0 as usize;
+    std::thread::spawn(move || {
+        let status = match updater::check_latest_release() {
+            Ok(Some(info)) => UpdateStatus::Available(info),
+            Ok(None) => UpdateStatus::UpToDate,
+            Err(e) => UpdateStatus::Failed(e),
+        };
+        if let Ok(mut slot) = PENDING_UPDATE.lock() {
+            *slot = Some(status);
+        }
+        let msg = if is_startup {
+            WM_STARTUP_UPDATE
+        } else {
+            WM_UPDATE_STATUS
+        };
+        unsafe {
+            let _ = PostMessageW(Some(HWND(hwnd_raw as *mut _)), msg, WPARAM(0), LPARAM(0));
+        }
+    });
+}
+
+fn spawn_update_install(hwnd: HWND, info: ReleaseInfo) {
+    let hwnd_raw = hwnd.0 as usize;
+    std::thread::spawn(move || {
+        let res = updater::download_and_install(&info);
+        if let Ok(mut slot) = PENDING_DOWNLOAD.lock() {
+            *slot = Some(res);
+        }
+        unsafe {
+            let _ = PostMessageW(
+                Some(HWND(hwnd_raw as *mut _)),
+                WM_DOWNLOAD_DONE,
+                WPARAM(0),
+                LPARAM(0),
+            );
+        }
+    });
+}
+
+fn show_update_prompt(hwnd: HWND, info: &ReleaseInfo) -> bool {
+    let text = format!(
+        "Version {} is available (you have v{}).\n\nDownload, verify SHA-256, and install now?",
+        info.version,
+        updater::CURRENT_VERSION
+    );
+    let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
+    let res = unsafe {
+        MessageBoxW(
+            Some(hwnd),
+            PCWSTR(wide.as_ptr()),
+            w!("TrafficMonitor by webnex labs — Update Available"),
+            MB_YESNO | MB_ICONINFORMATION,
+        )
+    };
+    res == IDYES
+}
+
+fn show_update_error(hwnd: HWND, msg: &str) {
+    let wide: Vec<u16> = msg.encode_utf16().chain(std::iter::once(0)).collect();
+    unsafe {
+        let _ = MessageBoxW(
+            Some(hwnd),
+            PCWSTR(wide.as_ptr()),
+            w!("TrafficMonitor by webnex labs — Update Error"),
+            MB_OK | MB_ICONERROR,
+        );
+    }
+}
+
 const WM_MOUSELEAVE_CODE: u32 = 0x02A3;
 
 extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
@@ -997,17 +1124,93 @@ extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM
     let gallery_msg = OPEN_GALLERY_MSG.load(Ordering::Relaxed);
     if gallery_msg != 0 && msg == gallery_msg {
         let snapshot = APP.with(|cell| {
-            cell.try_borrow()
-                .ok()
-                .and_then(|g| g.as_ref().map(|s| (s.cfg.clone(), s.metrics.snapshot.clone())))
+            cell.try_borrow().ok().and_then(|g| {
+                g.as_ref()
+                    .map(|s| (s.cfg.clone(), s.metrics.snapshot.clone(), s.update_status.clone()))
+            })
         });
-        if let Some((cfg, snap)) = snapshot {
-            gallery::open_or_focus(cfg, snap, 0, on_gallery_action);
+        if let Some((cfg, snap, upd)) = snapshot {
+            gallery::open_or_focus(cfg, snap, upd, 0, on_gallery_action);
         }
         return LRESULT(0);
     }
 
     match msg {
+        WM_UPDATE_STATUS | WM_STARTUP_UPDATE => {
+            let next = PENDING_UPDATE.lock().ok().and_then(|mut s| s.take());
+            if let Some(status) = next {
+                let prompt_info = if msg == WM_STARTUP_UPDATE {
+                    if let UpdateStatus::Available(ref info) = status {
+                        Some(info.clone())
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                };
+                let display_status = if msg == WM_STARTUP_UPDATE && matches!(status, UpdateStatus::Failed(_)) {
+                    // Fail silently on startup (offline / rate-limited) while keeping Updates tab clean.
+                    UpdateStatus::Idle
+                } else {
+                    status
+                };
+                APP.with(|cell| {
+                    if let Ok(mut guard) = cell.try_borrow_mut()
+                        && let Some(st) = guard.as_mut()
+                    {
+                        st.update_status = display_status;
+                        gallery::sync_state(
+                            st.cfg.clone(),
+                            st.metrics.snapshot.clone(),
+                            st.update_status.clone(),
+                        );
+                    }
+                });
+                if let Some(info) = prompt_info
+                    && show_update_prompt(hwnd, &info)
+                {
+                    APP.with(|cell| {
+                        if let Ok(mut guard) = cell.try_borrow_mut()
+                            && let Some(st) = guard.as_mut()
+                        {
+                            st.update_status = UpdateStatus::Downloading;
+                            gallery::sync_state(
+                                st.cfg.clone(),
+                                st.metrics.snapshot.clone(),
+                                st.update_status.clone(),
+                            );
+                        }
+                    });
+                    spawn_update_install(hwnd, info);
+                }
+            }
+            LRESULT(0)
+        }
+        WM_DOWNLOAD_DONE => {
+            let res = PENDING_DOWNLOAD.lock().ok().and_then(|mut s| s.take());
+            match res {
+                Some(Ok(())) => unsafe {
+                    PostQuitMessage(0);
+                },
+                Some(Err(err)) => {
+                    APP.with(|cell| {
+                        if let Ok(mut guard) = cell.try_borrow_mut()
+                            && let Some(st) = guard.as_mut()
+                        {
+                            st.update_status = UpdateStatus::Failed(err.clone());
+                            gallery::sync_state(
+                                st.cfg.clone(),
+                                st.metrics.snapshot.clone(),
+                                st.update_status.clone(),
+                            );
+                        }
+                    });
+                    show_update_error(hwnd, &err);
+                }
+                None => {}
+            }
+            LRESULT(0)
+        }
         WM_TIMER => {
             if wparam.0 == TIMER_TICK_ID {
                 APP.with(|cell| {

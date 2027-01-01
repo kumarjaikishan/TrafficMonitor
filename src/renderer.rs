@@ -47,7 +47,8 @@ enum BannerTheme {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UiBtnKind {
-    Tab,
+    NavItem,
+    Primary,
     Switch,
     Segment,
     Stepper,
@@ -2578,7 +2579,7 @@ impl Renderer {
         }
     }
 
-    /// Redesigned 3-tab Settings & Skins window (Clean Dark/Light + True Neumorphism Light/Dark).
+    /// 5-tab Settings & Skins window with persistent left sidebar (navigation + Theme/Accent dock).
     #[allow(clippy::too_many_arguments)]
     pub unsafe fn render_settings_window(
         &mut self,
@@ -2588,6 +2589,7 @@ impl Renderer {
         tab: usize,
         cfg: &Config,
         snapshot: &Snapshot,
+        update_status: &crate::updater::UpdateStatus,
         buttons: &[UiButton],
         hover_btn: Option<usize>,
         hover_skin: Option<usize>,
@@ -2601,6 +2603,7 @@ impl Renderer {
         let bind_rect = RECT { left: 0, top: 0, right: px_w, bottom: px_h };
         let p = Palette::resolve(cfg.theme, cfg.color_style, 100);
         let bg = p.app_bg;
+        let sidebar_bg = if p.is_neu { p.surface_alt } else if p.is_dark { rgba(0x111419, 1.0) } else { rgba(0xF8FAFC, 1.0) };
         let card_bg = p.surface;
         let card_hover = p.surface_hover;
         let border = p.border;
@@ -2609,18 +2612,23 @@ impl Renderer {
         let accent = p.ui_accent;
         let preview_palette = Palette::resolve(cfg.theme, cfg.color_style, 96);
 
-        let draw_panel = |tgt: &ID2D1DCRenderTarget, brush: &ID2D1SolidColorBrush, x: f32, y: f32, w: f32, h: f32, r: f32| {
+        let sb_w = crate::gallery::SIDEBAR_W_DIP;
+        let x0 = sb_w + 22.0;
+        let w = win_w_dip - x0 - 22.0;
+        let right = x0 + w;
+
+        let draw_panel = |tgt: &ID2D1DCRenderTarget, brush: &ID2D1SolidColorBrush, x: f32, y: f32, pw: f32, ph: f32, r: f32| {
             unsafe {
                 if p.is_neu {
                     brush.SetColor(&p.neu_hi);
-                    tgt.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: rect(x - 2.0, y - 2.0, x + w - 2.0, y + h - 2.0), radiusX: r, radiusY: r }, brush);
+                    tgt.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: rect(x - 2.0, y - 2.0, x + pw - 2.0, y + ph - 2.0), radiusX: r, radiusY: r }, brush);
                     brush.SetColor(&p.neu_lo);
-                    tgt.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: rect(x + 2.5, y + 2.5, x + w + 2.5, y + h + 2.5), radiusX: r, radiusY: r }, brush);
+                    tgt.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: rect(x + 2.5, y + 2.5, x + pw + 2.5, y + ph + 2.5), radiusX: r, radiusY: r }, brush);
                     brush.SetColor(&p.surface);
-                    tgt.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: rect(x, y, x + w, y + h), radiusX: r, radiusY: r }, brush);
+                    tgt.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: rect(x, y, x + pw, y + ph), radiusX: r, radiusY: r }, brush);
                 } else {
                     brush.SetColor(&card_bg);
-                    let rr = D2D1_ROUNDED_RECT { rect: rect(x, y, x + w, y + h), radiusX: r, radiusY: r };
+                    let rr = D2D1_ROUNDED_RECT { rect: rect(x, y, x + pw, y + ph), radiusX: r, radiusY: r };
                     tgt.FillRoundedRectangle(&rr, brush);
                     brush.SetColor(&border);
                     tgt.DrawRoundedRectangle(&rr, brush, 1.0, None);
@@ -2634,49 +2642,89 @@ impl Renderer {
             self.dc_target.Clear(Some(&bg));
             let brush = self.dc_target.CreateSolidColorBrush(&text_hi, None)?;
 
-            // Clean branded header with floating dual-arc logo badge
-            self.draw_brand_icon(&brush, 32.0, 29.0, 12.0);
-            self.draw_tabular_text("TrafficMonitor by webnex labs", &self.ui_title, rect(52.0, 12.0, 340.0, 32.0), &brush, text_hi)?;
-            self.draw_tabular_text("Lightweight Rust monitor", &self.ui_micro, rect(52.0, 30.0, 280.0, 44.0), &brush, text_lo)?;
+            // Persistent Left Sidebar background & vertical hairline divider
+            brush.SetColor(&sidebar_bg);
+            self.dc_target.FillRectangle(&rect(0.0, 0.0, sb_w, win_h_dip), &brush);
+            self.draw_v_divider(&brush, sb_w, 0.0, win_h_dip, p.divider);
 
-            // Segmented tab track behind the 4 header tabs
-            if p.is_neu {
-                self.draw_neu_inset(&brush, win_w_dip - 324.0, 14.0, 304.0, 30.0, 8.0, &p);
-            } else {
-                brush.SetColor(&if p.is_dark { rgba(0xFFFFFF, 0.05) } else { rgba(0x0F172A, 0.05) });
-                self.dc_target.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: rect(win_w_dip - 324.0, 14.0, win_w_dip - 20.0, 44.0), radiusX: 8.0, radiusY: 8.0 }, &brush);
+            // Brand Header inside sidebar
+            self.draw_brand_icon(&brush, 28.0, 32.0, 11.5);
+            self.draw_tabular_text("TrafficMonitor", &self.ui_title, rect(48.0, 15.0, sb_w - 8.0, 33.0), &brush, text_hi)?;
+            self.draw_tabular_text(
+                &format!("by webnex labs · v{}", crate::gallery::installed_version()),
+                &self.ui_micro,
+                rect(48.0, 32.0, sb_w - 8.0, 47.0),
+                &brush,
+                text_lo,
+            )?;
+            self.draw_h_divider(&brush, 14.0, sb_w - 14.0, 62.0, p.divider);
+
+            // Sidebar section eyebrow
+            self.draw_tabular_text("SETTINGS", &self.fmt_micro, rect(18.0, 72.0, sb_w - 14.0, 88.0), &brush, text_lo)?;
+
+            // Bottom-pinned Appearance dock inside sidebar (visible on every tab)
+            self.draw_h_divider(&brush, 14.0, sb_w - 14.0, 358.0, p.divider);
+            self.draw_tabular_text("THEME", &self.fmt_micro, rect(18.0, 368.0, sb_w - 14.0, 383.0), &brush, text_lo)?;
+
+            self.draw_h_divider(&brush, 14.0, sb_w - 14.0, 510.0, p.divider);
+            self.draw_tabular_text("ACCENT", &self.fmt_micro, rect(18.0, 519.0, 96.0, 534.0), &brush, text_lo)?;
+            self.draw_tabular_text(cfg.color_style.label(), &self.fmt_micro_right, rect(96.0, 519.0, sb_w - 18.0, 534.0), &brush, text_lo)?;
+
+            for (i, &style) in crate::config::ColorStyle::ALL.iter().enumerate() {
+                let cx = 26.0 + i as f32 * 28.5;
+                let cy = 552.0;
+                let active = cfg.color_style == style;
+                let hov = hover_color == Some(i);
+                let dot = rgba(style.swatch_hex(), 1.0);
+                if active || hov {
+                    brush.SetColor(&if active { dot } else { with_alpha(dot, 0.45) });
+                    self.dc_target.DrawEllipse(&D2D1_ELLIPSE { point: D2D_POINT_2F { x: cx, y: cy }, radiusX: 11.0, radiusY: 11.0 }, &brush, 1.6, None);
+                }
+                brush.SetColor(&dot);
+                self.dc_target.FillEllipse(&D2D1_ELLIPSE { point: D2D_POINT_2F { x: cx, y: cy }, radiusX: 7.2, radiusY: 7.2 }, &brush);
             }
 
-            let pad = 20.0_f32;
+            // Right Content Header
+            let (page_title, page_sub) = match tab {
+                0 => ("Skins", "15 procedural Direct2D skins for your floating desktop widget"),
+                1 => ("Display & Units", "Format network speeds, decimals, metrics, and window behavior"),
+                2 => ("Taskbar Strip", "Customize the compact strip docked beside the Windows system tray"),
+                3 => ("Typography", "Choose font family, size, weight, and style for the main widget"),
+                _ => ("Updates", "Check GitHub Releases over WinHTTP with mandatory SHA-256 verification"),
+            };
+            self.draw_tabular_text(page_title, &self.ui_title, rect(x0, 14.0, right, 34.0), &brush, text_hi)?;
+            self.draw_tabular_text(page_sub, &self.ui_micro, rect(x0, 34.0, right, 50.0), &brush, text_lo)?;
+            self.draw_h_divider(&brush, x0, right, 58.0, p.divider);
+
             match tab {
                 0 => {
                     // 3 × 5 Skin Gallery Grid (15 crisp live previews)
                     let gap = 10.0_f32;
-                    let card_w = (win_w_dip - pad * 2.0 - gap * 2.0) / 3.0;
+                    let card_w = (w - gap * 2.0) / 3.0;
                     let card_h = 92.0_f32;
-                    let grid_top = 60.0_f32;
+                    let grid_top = 72.0_f32;
 
                     for (idx, &skin) in SkinKind::ALL.iter().enumerate() {
                         let col = (idx % 3) as f32;
                         let row = (idx / 3) as f32;
-                        let x = pad + col * (card_w + gap);
+                        let x = x0 + col * (card_w + gap);
                         let y = grid_top + row * (card_h + gap);
                         let active = cfg.skin == skin;
                         let hov = hover_skin == Some(idx);
 
-                        draw_panel(&self.dc_target, &brush, x, y, card_w, card_h, 10.0);
+                        draw_panel(&self.dc_target, &brush, x, y, card_w, card_h, 9.0);
                         if hov && !active {
                             brush.SetColor(&with_alpha(accent, 0.05));
-                            self.dc_target.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: rect(x, y, x + card_w, y + card_h), radiusX: 10.0, radiusY: 10.0 }, &brush);
+                            self.dc_target.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: rect(x, y, x + card_w, y + card_h), radiusX: 9.0, radiusY: 9.0 }, &brush);
                         }
                         if active {
                             brush.SetColor(&accent);
-                            self.dc_target.DrawRoundedRectangle(&D2D1_ROUNDED_RECT { rect: rect(x, y, x + card_w, y + card_h), radiusX: 10.0, radiusY: 10.0 }, &brush, 1.8, None);
+                            self.dc_target.DrawRoundedRectangle(&D2D1_ROUNDED_RECT { rect: rect(x, y, x + card_w, y + card_h), radiusX: 9.0, radiusY: 9.0 }, &brush, 1.8, None);
                         }
 
                         // Scaled live preview inside card
                         let (sw, sh) = Self::logical_size_with_cfg(skin, cfg);
-                        let fit = ((card_w - 22.0) / sw).min(52.0 / sh).min(0.95);
+                        let fit = ((card_w - 20.0) / sw).min(52.0 / sh).min(0.92);
                         let ox = x + (card_w - sw * fit) * 0.5;
                         let oy = y + 8.0 + (52.0 - sh * fit) * 0.5;
 
@@ -2689,34 +2737,11 @@ impl Renderer {
                         self.draw_tabular_text(skin.label(), &self.ui_micro, rect(x + 11.0, y + card_h - 23.0, x + card_w - 10.0, y + card_h - 9.0), &brush, if active { accent } else { text_hi })?;
                         self.draw_tabular_text(skin.subtitle(), &self.fmt_micro_right, rect(x + 88.0, y + card_h - 23.0, x + card_w - 11.0, y + card_h - 9.0), &brush, text_lo)?;
                     }
-
-                    // Bottom Appearance Dock Card (7 Surface Themes + Accent dots)
-                    let dock_y = grid_top + 5.0 * (card_h + gap) + 4.0;
-                    draw_panel(&self.dc_target, &brush, pad, dock_y, win_w_dip - pad * 2.0, 90.0, 10.0);
-                    self.draw_tabular_text("THEME", &self.ui_micro, rect(pad + 16.0, dock_y + 12.0, pad + 88.0, dock_y + 38.0), &brush, text_lo)?;
-                    self.draw_h_divider(&brush, pad + 16.0, win_w_dip - pad - 16.0, dock_y + 46.0, p.divider);
-                    self.draw_tabular_text("ACCENT", &self.ui_micro, rect(pad + 16.0, dock_y + 54.0, pad + 88.0, dock_y + 82.0), &brush, text_lo)?;
-
-                    for (i, &style) in crate::config::ColorStyle::ALL.iter().enumerate() {
-                        let cx = pad + 108.0 + i as f32 * 44.0;
-                        let cy = dock_y + 68.0;
-                        let active = cfg.color_style == style;
-                        let hov = hover_color == Some(i);
-                        let dot = rgba(style.swatch_hex(), 1.0);
-                        if active || hov {
-                            brush.SetColor(&if active { dot } else { with_alpha(dot, 0.45) });
-                            self.dc_target.DrawEllipse(&D2D1_ELLIPSE { point: D2D_POINT_2F { x: cx, y: cy }, radiusX: 12.0, radiusY: 12.0 }, &brush, 1.8, None);
-                        }
-                        brush.SetColor(&dot);
-                        self.dc_target.FillEllipse(&D2D1_ELLIPSE { point: D2D_POINT_2F { x: cx, y: cy }, radiusX: 7.5, radiusY: 7.5 }, &brush);
-                    }
-                    self.draw_tabular_text(cfg.color_style.label(), &self.ui_micro, rect(pad + 380.0, dock_y + 54.0, win_w_dip - pad - 16.0, dock_y + 82.0), &brush, text_lo)?;
                 }
                 1 => {
-                    // Display & Units Tab (Main Window + Speed Format + Behavior)
-                    let w = win_w_dip - pad * 2.0;
-                    draw_panel(&self.dc_target, &brush, pad, 62.0, w, 48.0, 10.0);
-                    self.draw_tabular_text("FORMAT PREVIEW", &self.ui_micro, rect(pad + 16.0, 62.0, pad + 140.0, 110.0), &brush, text_lo)?;
+                    // Display & Units Tab
+                    draw_panel(&self.dc_target, &brush, x0, 72.0, w, 48.0, 9.0);
+                    self.draw_tabular_text("FORMAT PREVIEW", &self.fmt_micro, rect(x0 + 16.0, 72.0, x0 + 132.0, 120.0), &brush, text_lo)?;
                     let ex_down = format_speed_cfg(12_845_000.0, cfg);
                     let ex_up = format_speed_cfg(842_300.0, cfg);
                     let sample_line = if cfg.swap_up_down {
@@ -2724,49 +2749,43 @@ impl Renderer {
                     } else {
                         format!("↓ {ex_down}    ↑ {ex_up}    ·    CPU {:.0}%    RAM {:.0}%", snapshot.cpu_pct, snapshot.ram_pct)
                     };
-                    self.draw_tabular_text(&sample_line, &self.ui_title, rect(pad + 132.0, 62.0, win_w_dip - pad - 16.0, 110.0), &brush, text_hi)?;
+                    self.draw_tabular_text(&sample_line, &self.ui_title, rect(x0 + 128.0, 72.0, right - 16.0, 120.0), &brush, text_hi)?;
 
-                    // Card 1: Floating Main Window
-                    let c1_y = 122.0;
-                    draw_panel(&self.dc_target, &brush, pad, c1_y, w, 62.0, 10.0);
-                    self.draw_tabular_text("Floating Main Window", &self.ui_body, rect(pad + 16.0, c1_y + 10.0, pad + 240.0, c1_y + 34.0), &brush, text_hi)?;
-                    self.draw_tabular_text("Show desktop widget with selected skin", &self.ui_micro, rect(pad + 16.0, c1_y + 32.0, pad + 260.0, c1_y + 52.0), &brush, text_lo)?;
-                    self.draw_tabular_text("Show in Main:", &self.ui_micro, rect(pad + 340.0, c1_y + 18.0, pad + 430.0, c1_y + 44.0), &brush, text_lo)?;
+                    let c1_y = 132.0;
+                    draw_panel(&self.dc_target, &brush, x0, c1_y, w, 62.0, 9.0);
+                    self.draw_tabular_text("Floating Main Window", &self.ui_body, rect(x0 + 16.0, c1_y + 10.0, x0 + 236.0, c1_y + 34.0), &brush, text_hi)?;
+                    self.draw_tabular_text("Show desktop widget with selected skin", &self.ui_micro, rect(x0 + 16.0, c1_y + 32.0, x0 + 244.0, c1_y + 52.0), &brush, text_lo)?;
+                    self.draw_tabular_text("Show in Main:", &self.ui_micro, rect(right - 258.0, c1_y + 18.0, right - 172.0, c1_y + 44.0), &brush, text_lo)?;
 
-                    // Card 2: Speed Units & Decimal Precision
-                    let c2_y = 198.0;
-                    draw_panel(&self.dc_target, &brush, pad, c2_y, w, 186.0, 10.0);
-                    self.draw_tabular_text("Unit Scale", &self.ui_body, rect(pad + 16.0, c2_y + 10.0, pad + 140.0, c2_y + 44.0), &brush, text_hi)?;
-                    self.draw_tabular_text("Bytes / Bits", &self.ui_body, rect(pad + 340.0, c2_y + 10.0, pad + 440.0, c2_y + 44.0), &brush, text_hi)?;
-                    self.draw_h_divider(&brush, pad + 16.0, win_w_dip - pad - 16.0, c2_y + 50.0, p.divider);
-                    self.draw_tabular_text("Decimal Places (after .)", &self.ui_body, rect(pad + 16.0, c2_y + 58.0, pad + 195.0, c2_y + 92.0), &brush, text_hi)?;
-                    self.draw_h_divider(&brush, pad + 16.0, win_w_dip - pad - 16.0, c2_y + 98.0, p.divider);
-                    self.draw_tabular_text("Show Unit Label", &self.ui_body, rect(pad + 16.0, c2_y + 108.0, pad + 180.0, c2_y + 138.0), &brush, text_hi)?;
-                    self.draw_tabular_text("Short Unit (K/M/G)", &self.ui_body, rect(pad + 340.0, c2_y + 108.0, pad + 510.0, c2_y + 138.0), &brush, text_hi)?;
-                    self.draw_tabular_text("Space Before Unit", &self.ui_body, rect(pad + 16.0, c2_y + 144.0, pad + 180.0, c2_y + 174.0), &brush, text_hi)?;
-                    self.draw_tabular_text("Swap ↑ / ↓ Order", &self.ui_body, rect(pad + 340.0, c2_y + 144.0, pad + 510.0, c2_y + 174.0), &brush, text_hi)?;
+                    let c2_y = 206.0;
+                    draw_panel(&self.dc_target, &brush, x0, c2_y, w, 186.0, 9.0);
+                    self.draw_tabular_text("Unit Scale", &self.ui_body, rect(x0 + 16.0, c2_y + 10.0, x0 + 96.0, c2_y + 44.0), &brush, text_hi)?;
+                    self.draw_tabular_text("Bytes / Bits", &self.ui_body, rect(right - 294.0, c2_y + 10.0, right - 212.0, c2_y + 44.0), &brush, text_hi)?;
+                    self.draw_h_divider(&brush, x0 + 16.0, right - 16.0, c2_y + 50.0, p.divider);
+                    self.draw_tabular_text("Decimal Places (after .)", &self.ui_body, rect(x0 + 16.0, c2_y + 58.0, x0 + 190.0, c2_y + 92.0), &brush, text_hi)?;
+                    self.draw_h_divider(&brush, x0 + 16.0, right - 16.0, c2_y + 98.0, p.divider);
+                    self.draw_tabular_text("Show Unit Label", &self.ui_body, rect(x0 + 16.0, c2_y + 108.0, x0 + 220.0, c2_y + 138.0), &brush, text_hi)?;
+                    self.draw_tabular_text("Short Unit (K/M/G)", &self.ui_body, rect(x0 + 320.0, c2_y + 108.0, right - 66.0, c2_y + 138.0), &brush, text_hi)?;
+                    self.draw_tabular_text("Space Before Unit", &self.ui_body, rect(x0 + 16.0, c2_y + 144.0, x0 + 220.0, c2_y + 174.0), &brush, text_hi)?;
+                    self.draw_tabular_text("Swap ↑ / ↓ Order", &self.ui_body, rect(x0 + 320.0, c2_y + 144.0, right - 66.0, c2_y + 174.0), &brush, text_hi)?;
 
-                    // Card 3: Behavior & Timing
-                    let c3_y = 398.0;
-                    draw_panel(&self.dc_target, &brush, pad, c3_y, w, 160.0, 10.0);
-                    self.draw_tabular_text("Lock Floating Position", &self.ui_body, rect(pad + 16.0, c3_y + 10.0, pad + 200.0, c3_y + 42.0), &brush, text_hi)?;
-                    self.draw_tabular_text("Auto-hide on Fullscreen", &self.ui_body, rect(pad + 340.0, c3_y + 10.0, pad + 520.0, c3_y + 42.0), &brush, text_hi)?;
-                    self.draw_tabular_text("Launch at Startup", &self.ui_body, rect(pad + 16.0, c3_y + 46.0, pad + 200.0, c3_y + 78.0), &brush, text_hi)?;
-                    self.draw_h_divider(&brush, pad + 16.0, win_w_dip - pad - 16.0, c3_y + 84.0, p.divider);
-                    self.draw_tabular_text("Refresh Rate", &self.ui_body, rect(pad + 16.0, c3_y + 92.0, pad + 140.0, c3_y + 120.0), &brush, text_hi)?;
-                    self.draw_tabular_text("Opacity", &self.ui_body, rect(pad + 16.0, c3_y + 124.0, pad + 140.0, c3_y + 152.0), &brush, text_hi)?;
+                    let c3_y = 404.0;
+                    draw_panel(&self.dc_target, &brush, x0, c3_y, w, 162.0, 9.0);
+                    self.draw_tabular_text("Lock Floating Position", &self.ui_body, rect(x0 + 16.0, c3_y + 10.0, x0 + 220.0, c3_y + 42.0), &brush, text_hi)?;
+                    self.draw_tabular_text("Auto-hide on Fullscreen", &self.ui_body, rect(x0 + 320.0, c3_y + 10.0, right - 66.0, c3_y + 42.0), &brush, text_hi)?;
+                    self.draw_tabular_text("Launch at Startup", &self.ui_body, rect(x0 + 16.0, c3_y + 46.0, x0 + 220.0, c3_y + 78.0), &brush, text_hi)?;
+                    self.draw_h_divider(&brush, x0 + 16.0, right - 16.0, c3_y + 84.0, p.divider);
+                    self.draw_tabular_text("Refresh Rate", &self.ui_body, rect(x0 + 16.0, c3_y + 92.0, x0 + 130.0, c3_y + 120.0), &brush, text_hi)?;
+                    self.draw_tabular_text("Opacity", &self.ui_body, rect(x0 + 16.0, c3_y + 125.0, x0 + 130.0, c3_y + 153.0), &brush, text_hi)?;
                 }
                 2 => {
-                    // Dedicated Taskbar Strip Customization Tab!
-                    let w = win_w_dip - pad * 2.0;
+                    // Taskbar Strip Customization Tab
                     let dark_tb = crate::theme::system_uses_dark_theme();
-                    // Live Simulated Windows 11 Taskbar Preview
-                    draw_panel(&self.dc_target, &brush, pad, 62.0, w, 86.0, 10.0);
-                    self.draw_tabular_text("LIVE TASKBAR PREVIEW (LEFT OF SYSTEM TRAY)", &self.ui_micro, rect(pad + 16.0, 70.0, win_w_dip - pad - 16.0, 86.0), &brush, text_lo)?;
-                    // Simulated taskbar bar strip
+                    draw_panel(&self.dc_target, &brush, x0, 72.0, w, 86.0, 9.0);
+                    self.draw_tabular_text("LIVE TASKBAR PREVIEW (LEFT OF SYSTEM TRAY)", &self.fmt_micro, rect(x0 + 16.0, 80.0, right - 16.0, 96.0), &brush, text_lo)?;
                     let tb_bg = if dark_tb { rgba(0x1C1F26, 0.96) } else { rgba(0xE8EEF6, 0.96) };
-                    let tb_x = pad + 16.0;
-                    let tb_y = 90.0;
+                    let tb_x = x0 + 16.0;
+                    let tb_y = 100.0;
                     let tb_w = w - 32.0;
                     let tb_h = 46.0;
                     brush.SetColor(&tb_bg);
@@ -2778,68 +2797,171 @@ impl Renderer {
                     let sy = tb_y + (tb_h - sh) * 0.5;
                     self.draw_taskbar_body(&brush, sx, sy, sw, sh, cfg, snapshot, false, dark_tb)?;
 
-                    // Card 1: Enable & Layout & Metrics
-                    let c1_y = 162.0;
-                    draw_panel(&self.dc_target, &brush, pad, c1_y, w, 148.0, 10.0);
-                    self.draw_tabular_text("Enable Taskbar Strip", &self.ui_body, rect(pad + 16.0, c1_y + 10.0, pad + 260.0, c1_y + 34.0), &brush, text_hi)?;
-                    self.draw_tabular_text("Docked alongside the Windows system tray", &self.ui_micro, rect(pad + 16.0, c1_y + 32.0, pad + 280.0, c1_y + 50.0), &brush, text_lo)?;
-                    self.draw_h_divider(&brush, pad + 16.0, win_w_dip - pad - 16.0, c1_y + 54.0, p.divider);
-                    self.draw_tabular_text("Layout", &self.ui_body, rect(pad + 16.0, c1_y + 64.0, pad + 140.0, c1_y + 96.0), &brush, text_hi)?;
-                    self.draw_tabular_text("Metrics in Taskbar", &self.ui_body, rect(pad + 340.0, c1_y + 64.0, pad + 480.0, c1_y + 96.0), &brush, text_hi)?;
-                    self.draw_h_divider(&brush, pad + 16.0, win_w_dip - pad - 16.0, c1_y + 102.0, p.divider);
-                    self.draw_tabular_text("Show Border", &self.ui_body, rect(pad + 16.0, c1_y + 110.0, pad + 160.0, c1_y + 140.0), &brush, text_hi)?;
-                    self.draw_tabular_text("Mini CPU / RAM Meters", &self.ui_body, rect(pad + 340.0, c1_y + 110.0, pad + 510.0, c1_y + 140.0), &brush, text_hi)?;
+                    let c1_y = 172.0;
+                    draw_panel(&self.dc_target, &brush, x0, c1_y, w, 148.0, 9.0);
+                    self.draw_tabular_text("Enable Taskbar Strip", &self.ui_body, rect(x0 + 16.0, c1_y + 10.0, x0 + 300.0, c1_y + 34.0), &brush, text_hi)?;
+                    self.draw_tabular_text("Docked alongside the Windows system tray", &self.ui_micro, rect(x0 + 16.0, c1_y + 32.0, x0 + 340.0, c1_y + 50.0), &brush, text_lo)?;
+                    self.draw_h_divider(&brush, x0 + 16.0, right - 16.0, c1_y + 54.0, p.divider);
+                    self.draw_tabular_text("Layout", &self.ui_body, rect(x0 + 16.0, c1_y + 64.0, x0 + 88.0, c1_y + 96.0), &brush, text_hi)?;
+                    self.draw_tabular_text("Metrics in Taskbar", &self.ui_body, rect(right - 294.0, c1_y + 64.0, right - 172.0, c1_y + 96.0), &brush, text_hi)?;
+                    self.draw_h_divider(&brush, x0 + 16.0, right - 16.0, c1_y + 102.0, p.divider);
+                    self.draw_tabular_text("Show Border", &self.ui_body, rect(x0 + 16.0, c1_y + 110.0, x0 + 220.0, c1_y + 140.0), &brush, text_hi)?;
+                    self.draw_tabular_text("Mini CPU / RAM Meters", &self.ui_body, rect(x0 + 320.0, c1_y + 110.0, right - 66.0, c1_y + 140.0), &brush, text_hi)?;
 
-                    // Card 2: Background, Colors, Gap, Font Size
-                    let c2_y = 324.0;
-                    draw_panel(&self.dc_target, &brush, pad, c2_y, w, 198.0, 10.0);
-                    self.draw_tabular_text("Background", &self.ui_body, rect(pad + 16.0, c2_y + 12.0, pad + 140.0, c2_y + 44.0), &brush, text_hi)?;
-                    self.draw_tabular_text("None = 100% transparent, no box behind speeds", &self.ui_micro, rect(pad + 16.0, c2_y + 40.0, pad + 380.0, c2_y + 56.0), &brush, text_lo)?;
-                    self.draw_h_divider(&brush, pad + 16.0, win_w_dip - pad - 16.0, c2_y + 62.0, p.divider);
-                    self.draw_tabular_text("Color Mode", &self.ui_body, rect(pad + 16.0, c2_y + 72.0, pad + 140.0, c2_y + 104.0), &brush, text_hi)?;
-                    self.draw_h_divider(&brush, pad + 16.0, win_w_dip - pad - 16.0, c2_y + 110.0, p.divider);
-                    self.draw_tabular_text("Gap From Tray", &self.ui_body, rect(pad + 16.0, c2_y + 118.0, pad + 140.0, c2_y + 148.0), &brush, text_hi)?;
-                    self.draw_h_divider(&brush, pad + 16.0, win_w_dip - pad - 16.0, c2_y + 154.0, p.divider);
-                    self.draw_tabular_text("Taskbar Font Size", &self.ui_body, rect(pad + 16.0, c2_y + 160.0, pad + 160.0, c2_y + 190.0), &brush, text_hi)?;
-                    self.draw_tabular_text(&format!("{:.1} pt", cfg.taskbar_font_size), &self.ui_title, rect(pad + 204.0, c2_y + 160.0, pad + 272.0, c2_y + 190.0), &brush, text_hi)?;
+                    let c2_y = 334.0;
+                    draw_panel(&self.dc_target, &brush, x0, c2_y, w, 200.0, 9.0);
+                    self.draw_tabular_text("Background", &self.ui_body, rect(x0 + 16.0, c2_y + 12.0, x0 + 126.0, c2_y + 44.0), &brush, text_hi)?;
+                    self.draw_tabular_text("None = 100% transparent, no box behind speeds", &self.ui_micro, rect(x0 + 16.0, c2_y + 40.0, x0 + 380.0, c2_y + 56.0), &brush, text_lo)?;
+                    self.draw_h_divider(&brush, x0 + 16.0, right - 16.0, c2_y + 62.0, p.divider);
+                    self.draw_tabular_text("Color Mode", &self.ui_body, rect(x0 + 16.0, c2_y + 72.0, x0 + 126.0, c2_y + 104.0), &brush, text_hi)?;
+                    self.draw_h_divider(&brush, x0 + 16.0, right - 16.0, c2_y + 110.0, p.divider);
+                    self.draw_tabular_text("Gap From Tray", &self.ui_body, rect(x0 + 16.0, c2_y + 118.0, x0 + 126.0, c2_y + 148.0), &brush, text_hi)?;
+                    self.draw_h_divider(&brush, x0 + 16.0, right - 16.0, c2_y + 154.0, p.divider);
+                    self.draw_tabular_text("Taskbar Font Size", &self.ui_body, rect(x0 + 16.0, c2_y + 160.0, x0 + 126.0, c2_y + 190.0), &brush, text_hi)?;
+                    self.draw_tabular_text(&format!("{:.1} pt", cfg.taskbar_font_size), &self.ui_title, rect(x0 + 174.0, c2_y + 160.0, x0 + 244.0, c2_y + 190.0), &brush, text_hi)?;
                 }
-                _ => {
-                    // Typography Tab (Main floating widget)
-                    let w = win_w_dip - pad * 2.0;
-                    draw_panel(&self.dc_target, &brush, pad, 62.0, w, 92.0, 10.0);
+                3 => {
+                    // Typography Tab
+                    draw_panel(&self.dc_target, &brush, x0, 72.0, w, 92.0, 9.0);
                     self.draw_tabular_text(
                         &format!("LIVE PREVIEW  ·  {}  ·  {:.1} pt  ·  {}{}", cfg.font_family, cfg.font_size, cfg.font_weight.label(), if cfg.font_italic { " Italic" } else { "" }),
-                        &self.ui_micro,
-                        rect(pad + 16.0, 70.0, win_w_dip - pad - 16.0, 86.0),
+                        &self.fmt_micro,
+                        rect(x0 + 16.0, 80.0, right - 16.0, 96.0),
                         &brush,
                         text_lo,
                     )?;
                     let (sw, sh) = Self::logical_size_with_cfg(cfg.skin, cfg);
-                    let fit = ((w - 40.0) / sw).min(52.0 / sh).min(1.15);
-                    let ox = (win_w_dip - sw * fit) * 0.5;
-                    let oy = 90.0 + (54.0 - sh * fit) * 0.5;
+                    let fit = ((w - 40.0) / sw).min(52.0 / sh).min(1.12);
+                    let ox = x0 + (w - sw * fit) * 0.5;
+                    let oy = 100.0 + (54.0 - sh * fit) * 0.5;
                     let mut prev_xform = windows_numerics::Matrix3x2::identity();
                     self.dc_target.GetTransform(&mut prev_xform);
                     self.dc_target.SetTransform(&windows_numerics::Matrix3x2 { m11: fit, m12: 0.0, m21: 0.0, m22: fit, m31: ox, m32: oy });
                     self.draw_skin_at(&brush, cfg.skin, sw, sh, cfg, snapshot, &preview_palette, preview_palette.surface, preview_palette.border)?;
                     self.dc_target.SetTransform(&prev_xform);
 
-                    draw_panel(&self.dc_target, &brush, pad, 168.0, w, 94.0, 10.0);
-                    self.draw_tabular_text("Font Size", &self.ui_body, rect(pad + 16.0, 176.0, 130.0, 210.0), &brush, text_hi)?;
-                    self.draw_tabular_text(&format!("{:.1} pt", cfg.font_size), &self.ui_title, rect(pad + 150.0, 176.0, pad + 216.0, 210.0), &brush, text_hi)?;
-                    self.draw_tabular_text("Italic", &self.ui_body, rect(pad + 470.0, 176.0, pad + 540.0, 210.0), &brush, text_hi)?;
-                    self.draw_h_divider(&brush, pad + 16.0, win_w_dip - pad - 16.0, 216.0, p.divider);
-                    self.draw_tabular_text("Weight", &self.ui_body, rect(pad + 16.0, 224.0, 130.0, 256.0), &brush, text_hi)?;
+                    draw_panel(&self.dc_target, &brush, x0, 178.0, w, 94.0, 9.0);
+                    self.draw_tabular_text("Font Size", &self.ui_body, rect(x0 + 16.0, 186.0, x0 + 96.0, 220.0), &brush, text_hi)?;
+                    self.draw_tabular_text(&format!("{:.1} pt", cfg.font_size), &self.ui_title, rect(x0 + 142.0, 186.0, x0 + 210.0, 220.0), &brush, text_hi)?;
+                    self.draw_tabular_text("Italic", &self.ui_body, rect(right - 122.0, 186.0, right - 64.0, 220.0), &brush, text_hi)?;
+                    self.draw_h_divider(&brush, x0 + 16.0, right - 16.0, 226.0, p.divider);
+                    self.draw_tabular_text("Weight", &self.ui_body, rect(x0 + 16.0, 234.0, x0 + 96.0, 266.0), &brush, text_hi)?;
 
-                    draw_panel(&self.dc_target, &brush, pad, 276.0, w, 294.0, 10.0);
-                    self.draw_tabular_text("INSTALLED FONT FAMILIES", &self.ui_micro, rect(pad + 16.0, 284.0, 320.0, 302.0), &brush, text_lo)?;
+                    draw_panel(&self.dc_target, &brush, x0, 286.0, w, 286.0, 9.0);
+                    self.draw_tabular_text("INSTALLED FONT FAMILIES", &self.fmt_micro, rect(x0 + 16.0, 294.0, x0 + 320.0, 312.0), &brush, text_lo)?;
+                }
+                _ => {
+                    // Updates Tab
+                    use crate::updater::UpdateStatus;
+                    draw_panel(&self.dc_target, &brush, x0, 72.0, w, 114.0, 9.0);
+                    self.draw_brand_icon(&brush, x0 + 34.0, 110.0, 15.0);
+                    self.draw_tabular_text("TrafficMonitor by webnex labs", &self.ui_title, rect(x0 + 62.0, 90.0, right - 210.0, 112.0), &brush, text_hi)?;
+                    self.draw_tabular_text(
+                        &format!("Installed version: v{}", crate::gallery::installed_version()),
+                        &self.ui_micro,
+                        rect(x0 + 62.0, 111.0, right - 210.0, 128.0),
+                        &brush,
+                        text_lo,
+                    )?;
+                    self.draw_h_divider(&brush, x0 + 16.0, right - 16.0, 146.0, p.divider);
+                    let (status_line, status_col) = match update_status {
+                        UpdateStatus::Idle => ("Ready — click Check for Updates to query GitHub Releases.".to_string(), text_lo),
+                        UpdateStatus::Checking => ("Contacting api.github.com for the latest release…".to_string(), accent),
+                        UpdateStatus::UpToDate => (
+                            format!("You're up to date (v{} is the latest release).", crate::gallery::installed_version()),
+                            if p.is_dark { rgba(0x34D399, 1.0) } else { rgba(0x059669, 1.0) },
+                        ),
+                        UpdateStatus::Available(info) => (format!("Update available: {} — ready to download & verify SHA-256.", info.version), accent),
+                        UpdateStatus::Downloading => ("Downloading release & verifying SHA-256 signature…".to_string(), accent),
+                        UpdateStatus::Failed(msg) => (truncate_chars(msg, 68), p.critical),
+                    };
+                    self.draw_tabular_text(&status_line, &self.ui_micro, rect(x0 + 16.0, 154.0, right - 16.0, 178.0), &brush, status_col)?;
+
+                    // Preferences Card
+                    draw_panel(&self.dc_target, &brush, x0, 200.0, w, 64.0, 9.0);
+                    self.draw_tabular_text("Check for updates on startup", &self.ui_body, rect(x0 + 16.0, 212.0, right - 72.0, 234.0), &brush, text_hi)?;
+                    self.draw_tabular_text("Checks silently on launch and asks before downloading or installing", &self.ui_micro, rect(x0 + 16.0, 233.0, right - 72.0, 252.0), &brush, text_lo)?;
+
+                    // Security & Release Transparency Card
+                    draw_panel(&self.dc_target, &brush, x0, 278.0, w, 142.0, 9.0);
+                    self.draw_tabular_text("SECURITY & TRANSPARENCY", &self.fmt_micro, rect(x0 + 16.0, 288.0, right - 16.0, 304.0), &brush, text_lo)?;
+                    self.draw_h_divider(&brush, x0 + 16.0, right - 16.0, 310.0, p.divider);
+
+                    self.draw_tabular_text("Update Source", &self.ui_body, rect(x0 + 16.0, 318.0, x0 + 160.0, 344.0), &brush, text_hi)?;
+                    self.draw_tabular_text("github.com/kumarjaikishan/TrafficMonitor", &self.ui_micro, rect(x0 + 168.0, 318.0, right - 16.0, 344.0), &brush, text_lo)?;
+                    self.draw_h_divider(&brush, x0 + 16.0, right - 16.0, 348.0, p.divider);
+
+                    self.draw_tabular_text("Integrity Verification", &self.ui_body, rect(x0 + 16.0, 355.0, x0 + 160.0, 381.0), &brush, text_hi)?;
+                    self.draw_tabular_text("Mandatory SHA-256 check via Windows BCrypt before swap", &self.ui_micro, rect(x0 + 168.0, 355.0, right - 16.0, 381.0), &brush, text_lo)?;
+                    self.draw_h_divider(&brush, x0 + 16.0, right - 16.0, 385.0, p.divider);
+
+                    self.draw_tabular_text("Privacy Guarantee", &self.ui_body, rect(x0 + 16.0, 391.0, x0 + 160.0, 415.0), &brush, text_hi)?;
+                    self.draw_tabular_text("Zero telemetry, analytics, or personal data collection", &self.ui_micro, rect(x0 + 168.0, 391.0, right - 16.0, 415.0), &brush, text_lo)?;
+
+                    self.draw_tabular_text(
+                        "When an update is installed, TrafficMonitor.exe swaps cleanly in place and relaunches automatically.",
+                        &self.ui_micro,
+                        rect(x0 + 4.0, 434.0, right - 4.0, 456.0),
+                        &brush,
+                        text_lo,
+                    )?;
                 }
             }
+
+            let update_avail = matches!(update_status, crate::updater::UpdateStatus::Available(_));
 
             // Render every interactive button using its authentic control kind!
             for (i, b) in buttons.iter().enumerate() {
                 let hov = hover_btn == Some(i);
                 match b.kind {
+                    UiBtnKind::NavItem => {
+                        let r = D2D1_ROUNDED_RECT { rect: rect(b.x, b.y, b.x + b.w, b.y + b.h), radiusX: 6.0, radiusY: 6.0 };
+                        if b.active {
+                            if p.is_neu {
+                                self.draw_neu_card(&brush, b.x, b.y, b.w, b.h, 6.0, &p);
+                            } else {
+                                brush.SetColor(&with_alpha(accent, if p.is_dark { 0.16 } else { 0.11 }));
+                                self.dc_target.FillRoundedRectangle(&r, &brush);
+                            }
+                            brush.SetColor(&accent);
+                            self.dc_target.FillRoundedRectangle(
+                                &D2D1_ROUNDED_RECT {
+                                    rect: rect(b.x + 2.0, b.y + 7.0, b.x + 5.0, b.y + b.h - 7.0),
+                                    radiusX: 1.5,
+                                    radiusY: 1.5,
+                                },
+                                &brush,
+                            );
+                        } else if hov {
+                            brush.SetColor(&with_alpha(text_hi, 0.05));
+                            self.dc_target.FillRoundedRectangle(&r, &brush);
+                        }
+                        self.draw_tabular_text(
+                            &b.label,
+                            &self.ui_body,
+                            rect(b.x + 14.0, b.y, b.x + b.w - 18.0, b.y + b.h),
+                            &brush,
+                            if b.active { if p.is_dark { text_hi } else { accent } } else { text_lo },
+                        )?;
+                        if b.label == "Updates" && update_avail {
+                            brush.SetColor(&accent);
+                            self.dc_target.FillEllipse(
+                                &D2D1_ELLIPSE {
+                                    point: D2D_POINT_2F { x: b.x + b.w - 12.0, y: b.y + b.h * 0.5 },
+                                    radiusX: 3.5,
+                                    radiusY: 3.5,
+                                },
+                                &brush,
+                            );
+                        }
+                    }
+                    UiBtnKind::Primary => {
+                        let r = D2D1_ROUNDED_RECT { rect: rect(b.x, b.y, b.x + b.w, b.y + b.h), radiusX: 6.0, radiusY: 6.0 };
+                        let fill = if hov { with_alpha(accent, 0.88) } else { accent };
+                        brush.SetColor(&fill);
+                        self.dc_target.FillRoundedRectangle(&r, &brush);
+                        self.draw_tabular_text(&b.label, &self.ui_center, rect(b.x + 6.0, b.y, b.x + b.w - 6.0, b.y + b.h), &brush, rgba(0xFFFFFF, 1.0))?;
+                    }
                     UiBtnKind::Switch => {
                         let track_r = b.h * 0.5;
                         let track_rect = D2D1_ROUNDED_RECT { rect: rect(b.x, b.y, b.x + b.w, b.y + b.h), radiusX: track_r, radiusY: track_r };
@@ -2856,23 +2978,6 @@ impl Renderer {
                         let tx = if b.active { b.x + b.w - thumb_r - 3.0 } else { b.x + thumb_r + 3.0 };
                         brush.SetColor(&rgba(0xFFFFFF, 1.0));
                         self.dc_target.FillEllipse(&D2D1_ELLIPSE { point: D2D_POINT_2F { x: tx, y: b.y + b.h * 0.5 }, radiusX: thumb_r, radiusY: thumb_r }, &brush);
-                    }
-                    UiBtnKind::Tab => {
-                        let r = D2D1_ROUNDED_RECT { rect: rect(b.x, b.y, b.x + b.w, b.y + b.h), radiusX: 6.0, radiusY: 6.0 };
-                        if b.active {
-                            if p.is_neu {
-                                self.draw_neu_card(&brush, b.x, b.y, b.w, b.h, 6.0, &p);
-                            } else {
-                                brush.SetColor(&if p.is_dark { rgba(0x272D38, 1.0) } else { rgba(0xFFFFFF, 1.0) });
-                                self.dc_target.FillRoundedRectangle(&r, &brush);
-                                brush.SetColor(&p.border);
-                                self.dc_target.DrawRoundedRectangle(&r, &brush, 1.0, None);
-                            }
-                        } else if hov {
-                            brush.SetColor(&with_alpha(text_hi, 0.05));
-                            self.dc_target.FillRoundedRectangle(&r, &brush);
-                        }
-                        self.draw_tabular_text(&b.label, &self.ui_center, rect(b.x, b.y, b.x + b.w, b.y + b.h), &brush, if b.active { accent } else { text_lo })?;
                     }
                     UiBtnKind::Segment => {
                         let r = D2D1_ROUNDED_RECT { rect: rect(b.x, b.y, b.x + b.w, b.y + b.h), radiusX: 6.0, radiusY: 6.0 };

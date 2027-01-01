@@ -149,16 +149,6 @@ pub enum ThemeMode {
 }
 
 impl ThemeMode {
-    pub const ALL: [ThemeMode; 7] = [
-        ThemeMode::System,
-        ThemeMode::Dark,
-        ThemeMode::Light,
-        ThemeMode::NeumorphLight,
-        ThemeMode::NeumorphDark,
-        ThemeMode::WarmSakura,
-        ThemeMode::SoftMint,
-    ];
-
     pub const fn label(self) -> &'static str {
         match self {
             ThemeMode::System => "System",
@@ -325,6 +315,7 @@ pub struct Config {
     pub taskbar_show_meters: bool,
     pub taskbar_gap_px: i32,
     pub taskbar_font_size: f32,
+    pub check_updates_on_start: bool,
     /// Optional network adapter LUID value (as u64) for single-adapter monitoring.
     /// `None` aggregates all active physical/non-loopback adapters.
     pub selected_interface_luid: Option<u64>,
@@ -367,6 +358,7 @@ impl Default for Config {
             taskbar_show_meters: true,
             taskbar_gap_px: 8,
             taskbar_font_size: 10.5,
+            check_updates_on_start: true,
             selected_interface_luid: None,
         }
     }

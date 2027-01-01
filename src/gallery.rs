@@ -4,6 +4,7 @@ use crate::config::{
 };
 use crate::metrics::Snapshot;
 use crate::renderer::{Renderer, UiBtnKind, UiButton, available_fonts};
+use crate::updater::{CURRENT_VERSION, UpdateStatus};
 use std::cell::RefCell;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, InvalidateRect, PAINTSTRUCT};
@@ -25,8 +26,11 @@ const GALLERY_CLASS: PCWSTR = w!("TrafficMonitorRsGalleryClass");
 const WM_MOUSELEAVE_CODE: u32 = 0x02A3;
 const VK_ESCAPE_CODE: usize = 0x1B;
 
-pub const GALLERY_W_DIP: f32 = 720.0;
-pub const GALLERY_H_DIP: f32 = 678.0;
+pub const GALLERY_W_DIP: f32 = 860.0;
+pub const GALLERY_H_DIP: f32 = 590.0;
+pub const SIDEBAR_W_DIP: f32 = 196.0;
+const CONTENT_X_DIP: f32 = SIDEBAR_W_DIP + 22.0;
+const CONTENT_W_DIP: f32 = GALLERY_W_DIP - CONTENT_X_DIP - 22.0;
 
 #[derive(Clone)]
 pub enum GalleryAction {
@@ -63,6 +67,9 @@ pub enum GalleryAction {
     SetFontWeight(FontWeightKind),
     ToggleFontItalic,
     SetFontFamily(String),
+    ToggleAutoCheckUpdates,
+    CheckUpdatesNow,
+    InstallUpdateNow,
 }
 
 struct GalleryState {
@@ -71,6 +78,7 @@ struct GalleryState {
     tab: usize,
     cfg: Config,
     snapshot: Snapshot,
+    update_status: UpdateStatus,
     fonts: Vec<String>,
     hover_btn: Option<usize>,
     hover_skin: Option<usize>,
@@ -84,7 +92,12 @@ thread_local! {
     static REGISTERED: RefCell<bool> = const { RefCell::new(false) };
 }
 
-fn build_buttons(tab: usize, cfg: &Config, fonts: &[String]) -> Vec<(UiButton, GalleryAction)> {
+fn build_buttons(
+    tab: usize,
+    cfg: &Config,
+    fonts: &[String],
+    update_status: &UpdateStatus,
+) -> Vec<(UiButton, GalleryAction)> {
     let mut out = Vec::new();
     let push = |out: &mut Vec<(UiButton, GalleryAction)>,
                 x: f32,
@@ -109,116 +122,233 @@ fn build_buttons(tab: usize, cfg: &Config, fonts: &[String]) -> Vec<(UiButton, G
         ));
     };
 
-    // Segmented 4-Tab header bar (track at x = GALLERY_W_DIP - 324, y = 14, w = 304, h = 30)
-    let tab_x0 = GALLERY_W_DIP - 321.0;
-    let tab_defs = [("Skins", 68.0_f32), ("Display", 76.0_f32), ("Taskbar", 76.0_f32), ("Fonts", 72.0_f32)];
-    let mut tx = tab_x0;
-    for (i, (lbl, tw)) in tab_defs.iter().enumerate() {
-        push(&mut out, tx, 17.0, *tw, 24.0, lbl, tab == i, UiBtnKind::Tab, GalleryAction::SwitchTab(i));
-        tx += tw + 2.0;
+    // Left Sidebar Navigation (5 tabs)
+    let nav_items = [
+        "Skins",
+        "Display & Units",
+        "Taskbar",
+        "Typography",
+        "Updates",
+    ];
+    for (i, lbl) in nav_items.iter().enumerate() {
+        let y = 92.0 + i as f32 * 35.0;
+        push(
+            &mut out,
+            10.0,
+            y,
+            SIDEBAR_W_DIP - 20.0,
+            32.0,
+            lbl,
+            tab == i,
+            UiBtnKind::NavItem,
+            GalleryAction::SwitchTab(i),
+        );
     }
 
-    let pad = 20.0_f32;
+    // Bottom-pinned Appearance Theme selector inside the left sidebar (2-col grid)
+    let col_w = (SIDEBAR_W_DIP - 24.0 - 6.0) * 0.5;
+    let theme_slots: [(ThemeMode, usize, usize, bool); 7] = [
+        (ThemeMode::System, 0, 0, false),
+        (ThemeMode::Dark, 1, 0, false),
+        (ThemeMode::Light, 0, 1, false),
+        (ThemeMode::NeumorphLight, 1, 1, false),
+        (ThemeMode::NeumorphDark, 0, 2, false),
+        (ThemeMode::SoftMint, 1, 2, false),
+        (ThemeMode::WarmSakura, 0, 3, true),
+    ];
+    for (mode, col, row, full_width) in theme_slots {
+        let bx = 12.0 + col as f32 * (col_w + 6.0);
+        let by = 386.0 + row as f32 * 30.0;
+        let bw = if full_width {
+            SIDEBAR_W_DIP - 24.0
+        } else {
+            col_w
+        };
+        push(
+            &mut out,
+            bx,
+            by,
+            bw,
+            25.0,
+            mode.label(),
+            cfg.theme == mode,
+            UiBtnKind::Segment,
+            GalleryAction::SelectTheme(mode),
+        );
+    }
+
+    let x0 = CONTENT_X_DIP;
+    let right = CONTENT_X_DIP + CONTENT_W_DIP;
+
     match tab {
         0 => {
-            // 7 Surface Themes inside bottom dock card (dock_y = 60 + 5*(92+10) + 4 = 574)
-            let dock_y = 60.0 + 5.0 * (92.0 + 10.0) + 4.0;
-            let mut bx = pad + 88.0;
-            for &mode in &ThemeMode::ALL {
-                let w = match mode {
-                    ThemeMode::System => 62.0,
-                    ThemeMode::Dark => 52.0,
-                    ThemeMode::Light => 52.0,
-                    ThemeMode::NeumorphLight => 78.0,
-                    ThemeMode::NeumorphDark => 78.0,
-                    ThemeMode::WarmSakura => 94.0,
-                    ThemeMode::SoftMint => 76.0,
-                };
-                push(&mut out, bx, dock_y + 12.0, w, 25.0, mode.label(), cfg.theme == mode, UiBtnKind::Segment, GalleryAction::SelectTheme(mode));
-                bx += w + 6.0;
-            }
+            // Skins grid handled by hit_skin_or_color
         }
         1 => {
             // Display & Units Tab
-            let c1_y = 122.0;
-            push(&mut out, pad + 264.0, c1_y + 20.0, 42.0, 22.0, "", cfg.widget_visible, UiBtnKind::Switch, GalleryAction::ToggleMainWindow);
-            push(&mut out, pad + 440.0, c1_y + 19.0, 74.0, 24.0, "CPU", cfg.show_cpu, UiBtnKind::Segment, GalleryAction::ToggleCpu);
-            push(&mut out, pad + 522.0, c1_y + 19.0, 74.0, 24.0, "RAM", cfg.show_ram, UiBtnKind::Segment, GalleryAction::ToggleRam);
+            let c1_y = 132.0;
+            push(&mut out, x0 + 252.0, c1_y + 20.0, 42.0, 22.0, "", cfg.widget_visible, UiBtnKind::Switch, GalleryAction::ToggleMainWindow);
+            push(&mut out, right - 166.0, c1_y + 19.0, 72.0, 24.0, "CPU", cfg.show_cpu, UiBtnKind::Segment, GalleryAction::ToggleCpu);
+            push(&mut out, right - 86.0, c1_y + 19.0, 72.0, 24.0, "RAM", cfg.show_ram, UiBtnKind::Segment, GalleryAction::ToggleRam);
 
-            let c2_y = 198.0;
-            push(&mut out, pad + 112.0, c2_y + 14.0, 58.0, 24.0, "Auto", cfg.units == UnitMode::Auto, UiBtnKind::Segment, GalleryAction::SetUnitMode(UnitMode::Auto));
-            push(&mut out, pad + 176.0, c2_y + 14.0, 50.0, 24.0, "KB", cfg.units == UnitMode::Kb, UiBtnKind::Segment, GalleryAction::SetUnitMode(UnitMode::Kb));
-            push(&mut out, pad + 232.0, c2_y + 14.0, 50.0, 24.0, "MB", cfg.units == UnitMode::Mb, UiBtnKind::Segment, GalleryAction::SetUnitMode(UnitMode::Mb));
+            let c2_y = 206.0;
+            push(&mut out, x0 + 96.0, c2_y + 14.0, 56.0, 24.0, "Auto", cfg.units == UnitMode::Auto, UiBtnKind::Segment, GalleryAction::SetUnitMode(UnitMode::Auto));
+            push(&mut out, x0 + 158.0, c2_y + 14.0, 48.0, 24.0, "KB", cfg.units == UnitMode::Kb, UiBtnKind::Segment, GalleryAction::SetUnitMode(UnitMode::Kb));
+            push(&mut out, x0 + 212.0, c2_y + 14.0, 48.0, 24.0, "MB", cfg.units == UnitMode::Mb, UiBtnKind::Segment, GalleryAction::SetUnitMode(UnitMode::Mb));
 
-            push(&mut out, 464.0, c2_y + 14.0, 102.0, 24.0, "Bytes (B/s)", cfg.unit_bytes, UiBtnKind::Segment, GalleryAction::SetUnitBytes(true));
-            push(&mut out, 574.0, c2_y + 14.0, 102.0, 24.0, "Bits (bps)", !cfg.unit_bytes, UiBtnKind::Segment, GalleryAction::SetUnitBytes(false));
+            push(&mut out, right - 208.0, c2_y + 14.0, 96.0, 24.0, "Bytes (B/s)", cfg.unit_bytes, UiBtnKind::Segment, GalleryAction::SetUnitBytes(true));
+            push(&mut out, right - 106.0, c2_y + 14.0, 92.0, 24.0, "Bits (bps)", !cfg.unit_bytes, UiBtnKind::Segment, GalleryAction::SetUnitBytes(false));
 
             for d in 0u8..=3 {
-                let lbl = match d { 0 => "0  (7)", 1 => "1  (7.4)", 2 => "2  (7.42)", _ => "3  (7.421)" };
-                push(&mut out, 224.0 + d as f32 * 114.0, c2_y + 62.0, 106.0, 24.0, lbl, cfg.decimal_places == d, UiBtnKind::Segment, GalleryAction::SetDecimals(d));
+                let lbl = match d {
+                    0 => "0  (7)",
+                    1 => "1  (7.4)",
+                    2 => "2  (7.42)",
+                    _ => "3  (7.421)",
+                };
+                push(&mut out, x0 + 196.0 + d as f32 * 104.0, c2_y + 62.0, 96.0, 24.0, lbl, cfg.decimal_places == d, UiBtnKind::Segment, GalleryAction::SetDecimals(d));
             }
 
-            push(&mut out, 256.0, c2_y + 112.0, 42.0, 22.0, "", cfg.show_unit, UiBtnKind::Switch, GalleryAction::ToggleShowUnit);
-            push(&mut out, 634.0, c2_y + 112.0, 42.0, 22.0, "", cfg.short_unit, UiBtnKind::Switch, GalleryAction::ToggleShortUnit);
-            push(&mut out, 256.0, c2_y + 148.0, 42.0, 22.0, "", cfg.space_before_unit, UiBtnKind::Switch, GalleryAction::ToggleSpaceUnit);
-            push(&mut out, 634.0, c2_y + 148.0, 42.0, 22.0, "", cfg.swap_up_down, UiBtnKind::Switch, GalleryAction::ToggleSwapUpDown);
+            push(&mut out, x0 + 236.0, c2_y + 112.0, 42.0, 22.0, "", cfg.show_unit, UiBtnKind::Switch, GalleryAction::ToggleShowUnit);
+            push(&mut out, right - 58.0, c2_y + 112.0, 42.0, 22.0, "", cfg.short_unit, UiBtnKind::Switch, GalleryAction::ToggleShortUnit);
+            push(&mut out, x0 + 236.0, c2_y + 148.0, 42.0, 22.0, "", cfg.space_before_unit, UiBtnKind::Switch, GalleryAction::ToggleSpaceUnit);
+            push(&mut out, right - 58.0, c2_y + 148.0, 42.0, 22.0, "", cfg.swap_up_down, UiBtnKind::Switch, GalleryAction::ToggleSwapUpDown);
 
-            let c3_y = 398.0;
-            push(&mut out, 256.0, c3_y + 14.0, 42.0, 22.0, "", cfg.locked, UiBtnKind::Switch, GalleryAction::ToggleLock);
-            push(&mut out, 634.0, c3_y + 14.0, 42.0, 22.0, "", cfg.auto_hide_fullscreen, UiBtnKind::Switch, GalleryAction::ToggleAutoHideFs);
-            push(&mut out, 256.0, c3_y + 50.0, 42.0, 22.0, "", crate::autostart::is_enabled(), UiBtnKind::Switch, GalleryAction::ToggleAutostart);
+            let c3_y = 404.0;
+            push(&mut out, x0 + 236.0, c3_y + 14.0, 42.0, 22.0, "", cfg.locked, UiBtnKind::Switch, GalleryAction::ToggleLock);
+            push(&mut out, right - 58.0, c3_y + 14.0, 42.0, 22.0, "", cfg.auto_hide_fullscreen, UiBtnKind::Switch, GalleryAction::ToggleAutoHideFs);
+            push(&mut out, x0 + 236.0, c3_y + 50.0, 42.0, 22.0, "", crate::autostart::is_enabled(), UiBtnKind::Switch, GalleryAction::ToggleAutostart);
 
-            push(&mut out, 164.0, c3_y + 94.0, 82.0, 24.0, "0.5 sec", cfg.refresh_ms == 500, UiBtnKind::Segment, GalleryAction::SetRefreshMs(500));
-            push(&mut out, 254.0, c3_y + 94.0, 82.0, 24.0, "1 sec", cfg.refresh_ms == 1000, UiBtnKind::Segment, GalleryAction::SetRefreshMs(1000));
-            push(&mut out, 344.0, c3_y + 94.0, 82.0, 24.0, "2 sec", cfg.refresh_ms == 2000, UiBtnKind::Segment, GalleryAction::SetRefreshMs(2000));
+            push(&mut out, x0 + 136.0, c3_y + 94.0, 82.0, 24.0, "0.5 sec", cfg.refresh_ms == 500, UiBtnKind::Segment, GalleryAction::SetRefreshMs(500));
+            push(&mut out, x0 + 226.0, c3_y + 94.0, 82.0, 24.0, "1 sec", cfg.refresh_ms == 1000, UiBtnKind::Segment, GalleryAction::SetRefreshMs(1000));
+            push(&mut out, x0 + 316.0, c3_y + 94.0, 82.0, 24.0, "2 sec", cfg.refresh_ms == 2000, UiBtnKind::Segment, GalleryAction::SetRefreshMs(2000));
 
             for (i, &op) in [65u8, 80, 92, 100].iter().enumerate() {
-                push(&mut out, 164.0 + i as f32 * 90.0, c3_y + 126.0, 82.0, 24.0, &format!("{op}%"), cfg.opacity == op, UiBtnKind::Segment, GalleryAction::SetOpacity(op));
+                push(&mut out, x0 + 136.0 + i as f32 * 90.0, c3_y + 127.0, 82.0, 24.0, &format!("{op}%"), cfg.opacity == op, UiBtnKind::Segment, GalleryAction::SetOpacity(op));
             }
         }
         2 => {
-            // Dedicated Taskbar Strip Tab
-            let c1_y = 162.0;
-            push(&mut out, pad + 264.0, c1_y + 18.0, 42.0, 22.0, "", cfg.show_taskbar_wnd, UiBtnKind::Switch, GalleryAction::ToggleTaskbarWindow);
-            push(&mut out, 128.0, c1_y + 68.0, 92.0, 24.0, "2-Row", cfg.taskbar_layout == TaskbarLayout::DualRow, UiBtnKind::Segment, GalleryAction::SetTaskbarLayout(TaskbarLayout::DualRow));
-            push(&mut out, 228.0, c1_y + 68.0, 92.0, 24.0, "Single Row", cfg.taskbar_layout == TaskbarLayout::SingleRow, UiBtnKind::Segment, GalleryAction::SetTaskbarLayout(TaskbarLayout::SingleRow));
-            push(&mut out, 504.0, c1_y + 68.0, 78.0, 24.0, "CPU", cfg.taskbar_show_cpu, UiBtnKind::Segment, GalleryAction::ToggleTaskbarCpu);
-            push(&mut out, 590.0, c1_y + 68.0, 78.0, 24.0, "RAM", cfg.taskbar_show_ram, UiBtnKind::Segment, GalleryAction::ToggleTaskbarRam);
+            // Taskbar Strip Tab
+            let c1_y = 172.0;
+            push(&mut out, right - 58.0, c1_y + 18.0, 42.0, 22.0, "", cfg.show_taskbar_wnd, UiBtnKind::Switch, GalleryAction::ToggleTaskbarWindow);
+            push(&mut out, x0 + 92.0, c1_y + 68.0, 86.0, 24.0, "2-Row", cfg.taskbar_layout == TaskbarLayout::DualRow, UiBtnKind::Segment, GalleryAction::SetTaskbarLayout(TaskbarLayout::DualRow));
+            push(&mut out, x0 + 184.0, c1_y + 68.0, 88.0, 24.0, "Single Row", cfg.taskbar_layout == TaskbarLayout::SingleRow, UiBtnKind::Segment, GalleryAction::SetTaskbarLayout(TaskbarLayout::SingleRow));
+            push(&mut out, right - 166.0, c1_y + 68.0, 72.0, 24.0, "CPU", cfg.taskbar_show_cpu, UiBtnKind::Segment, GalleryAction::ToggleTaskbarCpu);
+            push(&mut out, right - 86.0, c1_y + 68.0, 72.0, 24.0, "RAM", cfg.taskbar_show_ram, UiBtnKind::Segment, GalleryAction::ToggleTaskbarRam);
 
-            push(&mut out, 256.0, c1_y + 114.0, 42.0, 22.0, "", cfg.taskbar_show_border, UiBtnKind::Switch, GalleryAction::ToggleTaskbarBorder);
-            push(&mut out, 634.0, c1_y + 114.0, 42.0, 22.0, "", cfg.taskbar_show_meters, UiBtnKind::Switch, GalleryAction::ToggleTaskbarMeters);
+            push(&mut out, x0 + 236.0, c1_y + 114.0, 42.0, 22.0, "", cfg.taskbar_show_border, UiBtnKind::Switch, GalleryAction::ToggleTaskbarBorder);
+            push(&mut out, right - 58.0, c1_y + 114.0, 42.0, 22.0, "", cfg.taskbar_show_meters, UiBtnKind::Switch, GalleryAction::ToggleTaskbarMeters);
 
-            let c2_y = 324.0;
+            let c2_y = 334.0;
             for (i, &bm) in TaskbarBgMode::ALL.iter().enumerate() {
-                push(&mut out, 160.0 + i as f32 * 124.0, c2_y + 16.0, 114.0, 24.0, bm.label(), cfg.taskbar_bg_mode == bm, UiBtnKind::Segment, GalleryAction::SetTaskbarBg(bm));
+                push(&mut out, x0 + 132.0 + i as f32 * 119.0, c2_y + 16.0, 111.0, 24.0, bm.label(), cfg.taskbar_bg_mode == bm, UiBtnKind::Segment, GalleryAction::SetTaskbarBg(bm));
             }
             for (i, &cm) in TaskbarColorMode::ALL.iter().enumerate() {
-                push(&mut out, 160.0 + i as f32 * 124.0, c2_y + 76.0, 114.0, 24.0, cm.label(), cfg.taskbar_color_mode == cm, UiBtnKind::Segment, GalleryAction::SetTaskbarColor(cm));
+                push(&mut out, x0 + 132.0 + i as f32 * 119.0, c2_y + 76.0, 111.0, 24.0, cm.label(), cfg.taskbar_color_mode == cm, UiBtnKind::Segment, GalleryAction::SetTaskbarColor(cm));
             }
             for (i, (lbl, gap)) in [("Compact (3px)", 3), ("Normal (8px)", 8), ("Wide (16px)", 16)].iter().enumerate() {
-                push(&mut out, 160.0 + i as f32 * 124.0, c2_y + 122.0, 114.0, 24.0, lbl, cfg.taskbar_gap_px == *gap, UiBtnKind::Segment, GalleryAction::SetTaskbarGap(*gap));
+                push(&mut out, x0 + 132.0 + i as f32 * 119.0, c2_y + 122.0, 111.0, 24.0, lbl, cfg.taskbar_gap_px == *gap, UiBtnKind::Segment, GalleryAction::SetTaskbarGap(*gap));
             }
-            push(&mut out, pad + 148.0, c2_y + 162.0, 34.0, 26.0, "−", false, UiBtnKind::Stepper, GalleryAction::StepTaskbarFontSize(-0.5));
-            push(&mut out, pad + 266.0, c2_y + 162.0, 34.0, 26.0, "+", false, UiBtnKind::Stepper, GalleryAction::StepTaskbarFontSize(0.5));
+            push(&mut out, x0 + 132.0, c2_y + 162.0, 34.0, 26.0, "−", false, UiBtnKind::Stepper, GalleryAction::StepTaskbarFontSize(-0.5));
+            push(&mut out, x0 + 250.0, c2_y + 162.0, 34.0, 26.0, "+", false, UiBtnKind::Stepper, GalleryAction::StepTaskbarFontSize(0.5));
         }
-        _ => {
-            // Typography Tab (Main floating widget)
-            push(&mut out, pad + 106.0, 180.0, 34.0, 26.0, "−", false, UiBtnKind::Stepper, GalleryAction::StepFontSize(-0.5));
-            push(&mut out, pad + 220.0, 180.0, 34.0, 26.0, "+", false, UiBtnKind::Stepper, GalleryAction::StepFontSize(0.5));
-            push(&mut out, 634.0, 182.0, 42.0, 22.0, "", cfg.font_italic, UiBtnKind::Switch, GalleryAction::ToggleFontItalic);
+        3 => {
+            // Typography Tab
+            push(&mut out, x0 + 100.0, 190.0, 34.0, 26.0, "−", false, UiBtnKind::Stepper, GalleryAction::StepFontSize(-0.5));
+            push(&mut out, x0 + 214.0, 190.0, 34.0, 26.0, "+", false, UiBtnKind::Stepper, GalleryAction::StepFontSize(0.5));
+            push(&mut out, right - 58.0, 192.0, 42.0, 22.0, "", cfg.font_italic, UiBtnKind::Switch, GalleryAction::ToggleFontItalic);
 
             for (i, &wt) in FontWeightKind::ALL.iter().enumerate() {
-                push(&mut out, pad + 106.0 + i as f32 * 102.0, 227.0, 94.0, 26.0, wt.label(), cfg.font_weight == wt, UiBtnKind::Segment, GalleryAction::SetFontWeight(wt));
+                push(&mut out, x0 + 100.0 + i as f32 * 102.0, 237.0, 94.0, 26.0, wt.label(), cfg.font_weight == wt, UiBtnKind::Segment, GalleryAction::SetFontWeight(wt));
             }
 
-            let col_w = (GALLERY_W_DIP - pad * 2.0 - 44.0) * 0.5;
+            let col_w = (CONTENT_W_DIP - 44.0) * 0.5;
             for (i, fam) in fonts.iter().take(10).enumerate() {
                 let col = (i % 2) as f32;
                 let row = (i / 2) as f32;
-                let fx = pad + 14.0 + col * (col_w + 16.0);
-                let fy = 310.0 + row * 48.0;
+                let fx = x0 + 14.0 + col * (col_w + 16.0);
+                let fy = 320.0 + row * 48.0;
                 push(&mut out, fx, fy, col_w, 38.0, fam, cfg.font_family.eq_ignore_ascii_case(fam), UiBtnKind::FontItem, GalleryAction::SetFontFamily(fam.clone()));
             }
+        }
+        _ => {
+            // Updates Tab
+            match update_status {
+                UpdateStatus::Available(info) => {
+                    push(
+                        &mut out,
+                        right - 196.0,
+                        94.0,
+                        178.0,
+                        32.0,
+                        &format!("Install {}", info.version),
+                        true,
+                        UiBtnKind::Primary,
+                        GalleryAction::InstallUpdateNow,
+                    );
+                    push(
+                        &mut out,
+                        right - 294.0,
+                        94.0,
+                        88.0,
+                        32.0,
+                        "Recheck",
+                        false,
+                        UiBtnKind::Segment,
+                        GalleryAction::CheckUpdatesNow,
+                    );
+                }
+                UpdateStatus::Checking => {
+                    push(
+                        &mut out,
+                        right - 166.0,
+                        94.0,
+                        148.0,
+                        32.0,
+                        "Checking…",
+                        false,
+                        UiBtnKind::Segment,
+                        GalleryAction::CheckUpdatesNow,
+                    );
+                }
+                UpdateStatus::Downloading => {
+                    push(
+                        &mut out,
+                        right - 186.0,
+                        94.0,
+                        168.0,
+                        32.0,
+                        "Downloading…",
+                        false,
+                        UiBtnKind::Segment,
+                        GalleryAction::CheckUpdatesNow,
+                    );
+                }
+                _ => {
+                    push(
+                        &mut out,
+                        right - 166.0,
+                        94.0,
+                        148.0,
+                        32.0,
+                        "Check for Updates",
+                        false,
+                        UiBtnKind::Primary,
+                        GalleryAction::CheckUpdatesNow,
+                    );
+                }
+            }
+            push(
+                &mut out,
+                right - 58.0,
+                221.0,
+                42.0,
+                22.0,
+                "",
+                cfg.check_updates_on_start,
+                UiBtnKind::Switch,
+                GalleryAction::ToggleAutoCheckUpdates,
+            );
         }
     }
 
@@ -228,6 +358,7 @@ fn build_buttons(tab: usize, cfg: &Config, fonts: &[String]) -> Vec<(UiButton, G
 pub fn open_or_focus(
     cfg: Config,
     snapshot: Snapshot,
+    update_status: UpdateStatus,
     initial_tab: usize,
     on_action: fn(GalleryAction),
 ) {
@@ -237,9 +368,10 @@ pub fn open_or_focus(
             if let Ok(mut guard) = c.try_borrow_mut()
                 && let Some(st) = guard.as_mut()
             {
-                st.tab = initial_tab.min(3);
+                st.tab = initial_tab.min(4);
                 st.cfg = cfg;
                 st.snapshot = snapshot;
+                st.update_status = update_status;
             }
         });
         unsafe {
@@ -280,8 +412,8 @@ pub fn open_or_focus(
             style,
             100,
             100,
-            720,
-            680,
+            860,
+            590,
             None,
             None,
             Some(instance.into()),
@@ -329,9 +461,10 @@ pub fn open_or_focus(
         *c.borrow_mut() = Some(GalleryState {
             hwnd,
             renderer,
-            tab: initial_tab.min(3),
+            tab: initial_tab.min(4),
             cfg,
             snapshot,
+            update_status,
             fonts,
             hover_btn: None,
             hover_skin: None,
@@ -348,13 +481,14 @@ pub fn open_or_focus(
     }
 }
 
-pub fn sync_state(cfg: Config, snapshot: Snapshot) {
+pub fn sync_state(cfg: Config, snapshot: Snapshot, update_status: UpdateStatus) {
     GALLERY.with(|c| {
         if let Ok(mut guard) = c.try_borrow_mut()
             && let Some(st) = guard.as_mut()
         {
             st.cfg = cfg;
             st.snapshot = snapshot;
+            st.update_status = update_status;
             unsafe {
                 let _ = InvalidateRect(Some(st.hwnd), None, false);
             }
@@ -363,31 +497,32 @@ pub fn sync_state(cfg: Config, snapshot: Snapshot) {
 }
 
 fn hit_skin_or_color(tab: usize, dip_x: f32, dip_y: f32) -> (Option<usize>, Option<usize>) {
+    // Accent color dots live in the bottom of the left sidebar (visible on ALL tabs!)
+    for i in 0..ColorStyle::ALL.len() {
+        let cx = 26.0 + i as f32 * 28.5;
+        let cy = 552.0;
+        let dx = dip_x - cx;
+        let dy = dip_y - cy;
+        if dx * dx + dy * dy <= 12.5 * 12.5 {
+            return (None, Some(i));
+        }
+    }
+
     if tab != 0 {
         return (None, None);
     }
-    let pad = 20.0_f32;
+
     let gap = 10.0_f32;
-    let card_w = (GALLERY_W_DIP - pad * 2.0 - gap * 2.0) / 3.0;
+    let card_w = (CONTENT_W_DIP - gap * 2.0) / 3.0;
     let card_h = 92.0_f32;
-    let grid_top = 60.0_f32;
+    let grid_top = 72.0_f32;
     for idx in 0..SkinKind::ALL.len() {
         let col = (idx % 3) as f32;
         let row = (idx / 3) as f32;
-        let x = pad + col * (card_w + gap);
+        let x = CONTENT_X_DIP + col * (card_w + gap);
         let y = grid_top + row * (card_h + gap);
         if dip_x >= x && dip_x <= x + card_w && dip_y >= y && dip_y <= y + card_h {
             return (Some(idx), None);
-        }
-    }
-    let dock_y = grid_top + 5.0 * (card_h + gap) + 4.0;
-    for i in 0..ColorStyle::ALL.len() {
-        let cx = pad + 108.0 + i as f32 * 44.0;
-        let cy = dock_y + 68.0;
-        let dx = dip_x - cx;
-        let dy = dip_y - cy;
-        if dx * dx + dy * dy <= 15.0 * 15.0 {
-            return (None, Some(i));
         }
     }
     (None, None)
@@ -399,6 +534,10 @@ fn mouse_dip(hwnd: HWND, lparam: LPARAM) -> (f32, f32) {
     let dpi = unsafe { GetDpiForWindow(hwnd) }.max(96) as f32;
     let scale = dpi / 96.0;
     (px / scale, py / scale)
+}
+
+pub fn installed_version() -> &'static str {
+    CURRENT_VERSION
 }
 
 extern "system" fn gallery_wnd_proc(
@@ -417,7 +556,7 @@ extern "system" fn gallery_wnd_proc(
                 if let Ok(mut guard) = c.try_borrow_mut()
                     && let Some(st) = guard.as_mut()
                 {
-                    let pairs = build_buttons(st.tab, &st.cfg, &st.fonts);
+                    let pairs = build_buttons(st.tab, &st.cfg, &st.fonts, &st.update_status);
                     let buttons: Vec<UiButton> = pairs.into_iter().map(|(b, _)| b).collect();
                     let _ = unsafe {
                         st.renderer.render_settings_window(
@@ -427,6 +566,7 @@ extern "system" fn gallery_wnd_proc(
                             st.tab,
                             &st.cfg,
                             &st.snapshot,
+                            &st.update_status,
                             &buttons,
                             st.hover_btn,
                             st.hover_skin,
@@ -446,7 +586,7 @@ extern "system" fn gallery_wnd_proc(
                 if let Ok(mut guard) = c.try_borrow_mut()
                     && let Some(st) = guard.as_mut()
                 {
-                    let pairs = build_buttons(st.tab, &st.cfg, &st.fonts);
+                    let pairs = build_buttons(st.tab, &st.cfg, &st.fonts, &st.update_status);
                     let hb = pairs.iter().position(|(b, _)| {
                         dx >= b.x && dx <= b.x + b.w && dy >= b.y && dy <= b.y + b.h
                     });
@@ -503,7 +643,7 @@ extern "system" fn gallery_wnd_proc(
                     return None;
                 };
                 let st = guard.as_mut()?;
-                let pairs = build_buttons(st.tab, &st.cfg, &st.fonts);
+                let pairs = build_buttons(st.tab, &st.cfg, &st.fonts, &st.update_status);
                 if let Some((_, act)) = pairs.into_iter().find(|(b, _)| {
                     dx >= b.x && dx <= b.x + b.w && dy >= b.y && dy <= b.y + b.h
                 }) {

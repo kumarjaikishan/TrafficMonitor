@@ -9,6 +9,7 @@ mod metrics;
 mod renderer;
 mod taskbar;
 mod theme;
+mod updater;
 
 use windows::Win32::Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError};
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
@@ -34,6 +35,7 @@ fn show_error(msg: &str) {
 }
 
 fn main() {
+    updater::cleanup_old_exe();
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     }

@@ -6,11 +6,11 @@
 
 **Ultra-lightweight, privacy-first Windows network speed, CPU, and RAM monitor written from scratch in pure Rust.**
 
-Native Win32 + Direct2D/DirectWrite · **538 KB** single portable `.exe` · **Zero telemetry** · **No .NET / No WebView / No kernel drivers**
+Native Win32 + Direct2D/DirectWrite · **640 KB** single portable `.exe` · **Zero telemetry** · **No .NET / No WebView / No kernel drivers**
 
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011%20(x64)-0078D6?style=flat-square)](release/TrafficMonitor.exe)
 [![Language](https://img.shields.io/badge/Built%20with-Rust%20%2B%20Win32%20%2F%20Direct2D-DEA584?style=flat-square)](Cargo.toml)
-[![Binary Size](https://img.shields.io/badge/Binary-538%20KB%20Portable-10B981?style=flat-square)](release/TrafficMonitor.exe)
+[![Binary Size](https://img.shields.io/badge/Binary-640%20KB%20Portable-10B981?style=flat-square)](release/TrafficMonitor.exe)
 [![Privacy](https://img.shields.io/badge/Telemetry-Zero%20Data%20Collection-2563EB?style=flat-square)](#privacy--security)
 [![License](https://img.shields.io/badge/License-MIT-64748B?style=flat-square)](LICENSE)
 
@@ -22,9 +22,9 @@ Native Win32 + Direct2D/DirectWrite · **538 KB** single portable `.exe` · **Ze
 
 Anyone can run **TrafficMonitor by webnex labs** immediately with zero installation or admin rights:
 
-1. Download **[`release/TrafficMonitor.exe`](https://github.com/kumarjaikishan/TrafficMonitor/raw/main/release/TrafficMonitor.exe)** (538 KB standalone executable — no DLLs required), or grab the latest build from **[GitHub Releases](https://github.com/kumarjaikishan/TrafficMonitor/releases)**.
+1. Download **[`release/TrafficMonitor.exe`](https://github.com/kumarjaikishan/TrafficMonitor/raw/main/release/TrafficMonitor.exe)** (640 KB standalone executable — no DLLs required), or grab the latest build from **[GitHub Releases](https://github.com/kumarjaikishan/TrafficMonitor/releases)**.
 2. Double-click `TrafficMonitor.exe` — the **Floating Main Window** opens immediately above the taskbar (with the system tray icon).
-3. Right-click the widget, taskbar strip, or tray icon and click **`Settings & Skins…`** to configure all skins, themes, taskbar strip, units, decimals, and fonts.
+3. Right-click the widget, taskbar strip, or tray icon and click **`Settings & Skins…`** to configure all skins, themes, taskbar strip, units, decimals, fonts, and updates.
 
 > **Verify integrity (optional):**
 > ```powershell
@@ -32,7 +32,7 @@ Anyone can run **TrafficMonitor by webnex labs** immediately with zero installat
 > ```
 > Compare against [`release/SHA256SUMS.txt`](release/SHA256SUMS.txt):
 > ```
-> 9B8F07007C2B1D1F0373EEB56C58814FB9A99AECBCB3BACC3D69B088D33CDE0B  TrafficMonitor.exe
+> 55492AD86EF6CC6B8E1B77B5804117F72041CF92BAF9407B9B521540B956C229  TrafficMonitor.exe
 > ```
 
 > **Tip:** Launch directly into the Settings & Skins window anytime with:
@@ -47,7 +47,7 @@ Anyone can run **TrafficMonitor by webnex labs** immediately with zero installat
 This project was rewritten from scratch in **English, auditable Rust** specifically for performance, memory safety, and peace of mind:
 
 - **Zero data collection / zero telemetry** — no analytics, no crash reporters, no tracking IDs, no ads.
-- **Zero outbound network requests** — never phones home, never checks external servers for updates, never downloads skins or assets.
+- **Optional GitHub-only update check** — uses native Windows WinHTTP solely to query `api.github.com/repos/kumarjaikishan/TrafficMonitor/releases/latest` (never sends user or system data). Prompts before downloading, verifies **mandatory SHA-256 via Windows BCrypt** against `SHA256SUMS.txt`, and can be toggled off anytime in **Settings → `Updates`**.
 - **Zero kernel drivers & no admin rights required** — uses only documented, read-only standard Windows APIs (`GetIfTable2`, `GetSystemTimes`, `GlobalMemoryStatusEx`).
 - **Zero DLL injection into `explorer.exe`** — the Windows 11 taskbar strip runs safely in its own isolated window alongside the system tray.
 - **No external runtime dependencies** — no `.NET Framework`, no `LibreHardwareMonitorLib.dll`, no `WebView2`, no Electron.
@@ -92,6 +92,13 @@ Independent toggles to run **both**, **only the Floating Main Window**, or **onl
 Live font preview with **font size stepper (`8.5`–`18.0 pt`)**, **Regular / Medium / SemiBold / Bold** weights, **Italic** toggle, and installed system font selector:
 
 ![Typography Settings](screenshots/settings_typography.png)
+
+### Built-in Auto-Updater (`Updates` Tab)
+Lightweight native **WinHTTP + BCrypt SHA-256** updater — checks GitHub Releases silently on startup (toggleable), prompts before installing, verifies checksums, and swaps `TrafficMonitor.exe` cleanly in place:
+
+![Updates Tab — Soft Light](screenshots/settings_updates.png)
+
+![Updates Tab — Dark](screenshots/settings_updates_dark.png)
 
 ---
 
@@ -153,11 +160,11 @@ Every skin is drawn procedurally in pure Rust using Direct2D/DirectWrite — zer
 
 | Metric | TrafficMonitor by webnex labs (Rust) | Classic C++/MFC Standard |
 | --- | --- | --- |
-| Executable size | **538 KB** (single `.exe`) | ~1.6 MB + `.NET` DLLs |
+| Executable size | **640 KB** (single `.exe`) | ~1.6 MB + `.NET` DLLs |
 | Runtime dependencies | **None** | `.NET Framework` (for hardware sensors) |
 | Idle private RAM | **~6 MB** (widget only) | ~5–15 MB Lite / higher with `.NET` |
 | Idle CPU | **< 0.1%** | < 1% |
-| Telemetry / network calls | **None** | Optional update check |
+| Telemetry / tracking | **Zero** (optional GitHub update check) | Optional update check |
 | UI rendering | Native Direct2D + DirectWrite | GDI / MFC + BMP skins |
 
 > **Note:** On Windows, `Task Manager` / `WorkingSet64` also counts shared OS DLL pages (`d2d1.dll`, `dwrite.dll`, font caches) mapped by Windows across processes; private committed memory for the running widget alone is ~6 MB.
