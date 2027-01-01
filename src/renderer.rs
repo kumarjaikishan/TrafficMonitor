@@ -2703,7 +2703,7 @@ impl Renderer {
         }
     }
 
-    /// 5-tab Settings & Skins window with persistent left sidebar (navigation + Theme/Accent dock).
+    /// 8-tab Settings & Skins window with persistent left sidebar (navigation + Theme/Accent dock).
     #[allow(clippy::too_many_arguments)]
     pub unsafe fn render_settings_window(
         &mut self,
@@ -2714,10 +2714,12 @@ impl Renderer {
         cfg: &Config,
         snapshot: &Snapshot,
         update_status: &crate::updater::UpdateStatus,
+        hist: &crate::gallery::HistoryUiState,
         buttons: &[UiButton],
         hover_btn: Option<usize>,
         hover_skin: Option<usize>,
         hover_color: Option<usize>,
+        hover_engine: Option<usize>,
     ) -> Result<()> {
         self.sync_typography(cfg);
         let scale = self.dpi as f32 / 96.0;
@@ -2784,7 +2786,7 @@ impl Renderer {
             self.draw_h_divider(&brush, 14.0, sb_w - 14.0, 62.0, p.divider);
 
             // Sidebar section eyebrow
-            self.draw_tabular_text("SETTINGS", &self.fmt_micro, rect(18.0, 72.0, sb_w - 14.0, 88.0), &brush, text_lo)?;
+            self.draw_tabular_text("SETTINGS", &self.fmt_micro, rect(18.0, 69.0, sb_w - 14.0, 84.0), &brush, text_lo)?;
 
             // Bottom-pinned Appearance dock inside sidebar (visible on every tab)
             self.draw_h_divider(&brush, 14.0, sb_w - 14.0, 358.0, p.divider);
@@ -2810,18 +2812,14 @@ impl Renderer {
 
             // Right Content Header
             let (page_title, page_sub) = match tab {
-                0 => (
-                    "Skins",
-                    if cfg.render_mode == crate::config::RenderMode::Gdi {
-                        "GDI (Lite) active — all 15 skins run natively on pure GDI (~1.5 MB RAM)"
-                    } else {
-                        "Direct2D active — all 15 skins with live CPU, RAM & network speed previews"
-                    },
-                ),
+                0 => ("Skins", "Choose a layout for the floating desktop widget"),
                 1 => ("Display & Units", "Format network speeds, decimals, metrics, and window behavior"),
                 2 => ("Taskbar Strip", "Customize the compact strip docked beside the Windows system tray"),
                 3 => ("Typography", "Choose font family, size, weight, and style for the main widget"),
-                _ => ("Updates", "Check GitHub Releases over WinHTTP with mandatory SHA-256 verification"),
+                4 => ("Rendering Engine", "Choose how the widget and taskbar strip are displayed"),
+                5 => ("Traffic History", "View daily, weekly, monthly, and yearly network usage"),
+                6 => ("Updates", "Check for new versions and keep the app up to date"),
+                _ => ("About & Help", "Version details, project links, and frequently asked questions"),
             };
             self.draw_tabular_text(page_title, &self.ui_title, rect(x0, 14.0, right, 34.0), &brush, text_hi)?;
             self.draw_tabular_text(page_sub, &self.ui_micro, rect(x0, 34.0, right, 50.0), &brush, text_lo)?;
@@ -2829,20 +2827,14 @@ impl Renderer {
 
             match tab {
                 0 => {
-                    // Always preview full layout (CPU + RAM) on Skins gallery cards using 100% REAL
-                    // live CPU, RAM, and network speed values (never fake fallback speeds).
+                    // Static sample snapshot so opening Skins never flickers or live-updates every second.
                     let mut preview_cfg = cfg.clone();
                     preview_cfg.show_cpu = true;
                     preview_cfg.show_ram = true;
-                    if preview_cfg.units == crate::config::UnitMode::Mb
-                        && snapshot.down_bps < 512.0 * 1024.0
-                        && snapshot.up_bps < 512.0 * 1024.0
-                    {
-                        preview_cfg.units = crate::config::UnitMode::Auto;
-                    }
-                    let preview_snap = snapshot;
+                    preview_cfg.units = crate::config::UnitMode::Auto;
+                    let preview_snap = static_preview_snapshot();
 
-                    // 3 × 5 Skin Gallery Grid (15 crisp live previews)
+                    // 3 × 5 Skin Gallery Grid (15 crisp static previews)
                     let gap = 10.0_f32;
                     let card_w = (w - gap * 2.0) / 3.0;
                     let card_h = 92.0_f32;
@@ -2866,7 +2858,7 @@ impl Renderer {
                             self.dc_target.DrawRoundedRectangle(&D2D1_ROUNDED_RECT { rect: rect(x, y, x + card_w, y + card_h), radiusX: 9.0, radiusY: 9.0 }, &brush, 1.8, None);
                         }
 
-                        // Scaled live preview inside card
+                        // Scaled static preview inside card
                         let (sw, sh) = Self::logical_size_with_cfg(skin, &preview_cfg);
                         let fit = ((card_w - 20.0) / sw).min(52.0 / sh).min(0.92);
                         let ox = x + (card_w - sw * fit) * 0.5;
@@ -2875,7 +2867,7 @@ impl Renderer {
                         let mut prev_xform = windows_numerics::Matrix3x2::identity();
                         self.dc_target.GetTransform(&mut prev_xform);
                         self.dc_target.SetTransform(&windows_numerics::Matrix3x2 { m11: fit, m12: 0.0, m21: 0.0, m22: fit, m31: ox, m32: oy });
-                        self.draw_skin_at(&brush, skin, sw, sh, &preview_cfg, preview_snap, &preview_palette, preview_palette.surface, preview_palette.border)?;
+                        self.draw_skin_at(&brush, skin, sw, sh, &preview_cfg, &preview_snap, &preview_palette, preview_palette.surface, preview_palette.border)?;
                         self.dc_target.SetTransform(&prev_xform);
 
                         self.draw_tabular_text(skin.label(), &self.ui_micro, rect(x + 11.0, y + card_h - 23.0, x + card_w - 10.0, y + card_h - 9.0), &brush, if active { accent } else { text_hi })?;
@@ -2898,9 +2890,8 @@ impl Renderer {
 
                     let c1_y = 122.0;
                     draw_panel(&self.dc_target, &brush, x0, c1_y, w, 58.0, 9.0);
-                    self.draw_tabular_text("Main Window", &self.ui_body, rect(x0 + 16.0, c1_y + 8.0, x0 + 196.0, c1_y + 30.0), &brush, text_hi)?;
-                    self.draw_tabular_text("Floating desktop monitor widget", &self.ui_micro, rect(x0 + 16.0, c1_y + 29.0, x0 + 200.0, c1_y + 48.0), &brush, text_lo)?;
-                    self.draw_tabular_text("Rendering:", &self.ui_micro, rect(right - 262.0, c1_y + 16.0, right - 190.0, c1_y + 42.0), &brush, text_lo)?;
+                    self.draw_tabular_text("Main Window", &self.ui_body, rect(x0 + 16.0, c1_y + 8.0, right - 76.0, c1_y + 30.0), &brush, text_hi)?;
+                    self.draw_tabular_text("Show the floating desktop monitor widget", &self.ui_micro, rect(x0 + 16.0, c1_y + 29.0, right - 76.0, c1_y + 48.0), &brush, text_lo)?;
 
                     let c2_y = 190.0;
                     draw_panel(&self.dc_target, &brush, x0, c2_y, w, 222.0, 9.0);
@@ -2998,7 +2989,370 @@ impl Renderer {
                     draw_panel(&self.dc_target, &brush, x0, 286.0, w, 286.0, 9.0);
                     self.draw_tabular_text("INSTALLED FONT FAMILIES", &self.fmt_micro, rect(x0 + 16.0, 294.0, x0 + 320.0, 312.0), &brush, text_lo)?;
                 }
-                _ => {
+                4 => {
+                    // Rendering Engine Tab
+                    use crate::config::RenderMode;
+                    let gap = 12.0_f32;
+                    let cw = (w - gap) * 0.5;
+                    let cy = 72.0_f32;
+                    let ch = 152.0_f32;
+
+                    let engines: [(RenderMode, &str, &str, &str, &str, &str); 2] = [
+                        (
+                            RenderMode::Gdi,
+                            "GDI (Lite)",
+                            "Default",
+                            "Lowest memory usage",
+                            "Clean, lightweight rendering for everyday monitoring.",
+                            "Recommended for laptops and always-on use.",
+                        ),
+                        (
+                            RenderMode::Direct2d,
+                            "Direct2D",
+                            "Smooth",
+                            "Smoother vector rendering",
+                            "Extra-sharp gradients, curves, and text anti-aliasing.",
+                            "Ideal if smoothness matters more than memory.",
+                        ),
+                    ];
+                    for (idx, (mode, title, badge, spec, desc1, desc2)) in engines.iter().enumerate() {
+                        let ex = x0 + idx as f32 * (cw + gap);
+                        let active = cfg.render_mode == *mode;
+                        let hov = hover_engine == Some(idx);
+
+                        draw_panel(&self.dc_target, &brush, ex, cy, cw, ch, 9.0);
+                        let rr = D2D1_ROUNDED_RECT { rect: rect(ex, cy, ex + cw, cy + ch), radiusX: 9.0, radiusY: 9.0 };
+                        if hov && !active {
+                            brush.SetColor(&with_alpha(accent, 0.05));
+                            self.dc_target.FillRoundedRectangle(&rr, &brush);
+                        }
+                        if active {
+                            brush.SetColor(&accent);
+                            self.dc_target.DrawRoundedRectangle(&rr, &brush, 1.8, None);
+                        }
+
+                        // Radio indicator dot
+                        let rx = ex + 22.0;
+                        let ry = cy + 28.0;
+                        brush.SetColor(&if active { accent } else { with_alpha(text_lo, 0.45) });
+                        self.dc_target.DrawEllipse(&D2D1_ELLIPSE { point: D2D_POINT_2F { x: rx, y: ry }, radiusX: 7.0, radiusY: 7.0 }, &brush, 1.6, None);
+                        if active {
+                            brush.SetColor(&accent);
+                            self.dc_target.FillEllipse(&D2D1_ELLIPSE { point: D2D_POINT_2F { x: rx, y: ry }, radiusX: 3.6, radiusY: 3.6 }, &brush);
+                        }
+
+                        self.draw_tabular_text(title, &self.ui_title, rect(ex + 36.0, cy + 16.0, ex + cw - 82.0, cy + 40.0), &brush, text_hi)?;
+
+                        let badge_rr = D2D1_ROUNDED_RECT {
+                            rect: rect(ex + cw - 78.0, cy + 18.0, ex + cw - 14.0, cy + 38.0),
+                            radiusX: 5.0,
+                            radiusY: 5.0,
+                        };
+                        brush.SetColor(&if active { with_alpha(accent, if p.is_dark { 0.22 } else { 0.12 }) } else { p.surface_alt });
+                        self.dc_target.FillRoundedRectangle(&badge_rr, &brush);
+                        self.draw_tabular_text(badge, &self.ui_center, badge_rr.rect, &brush, if active { if p.is_dark { text_hi } else { accent } } else { text_lo })?;
+
+                        self.draw_h_divider(&brush, ex + 14.0, ex + cw - 14.0, cy + 50.0, p.divider);
+                        self.draw_tabular_text(spec, &self.ui_body, rect(ex + 16.0, cy + 62.0, ex + cw - 16.0, cy + 84.0), &brush, if active { accent } else { text_hi })?;
+                        self.draw_tabular_text(desc1, &self.ui_micro, rect(ex + 16.0, cy + 88.0, ex + cw - 16.0, cy + 110.0), &brush, text_lo)?;
+                        self.draw_tabular_text(desc2, &self.ui_micro, rect(ex + 16.0, cy + 110.0, ex + cw - 16.0, cy + 132.0), &brush, text_lo)?;
+                    }
+
+                    // Engine Comparison Card
+                    let tbl_y = 240.0_f32;
+                    let tbl_h = 168.0_f32;
+                    draw_panel(&self.dc_target, &brush, x0, tbl_y, w, tbl_h, 9.0);
+                    brush.SetColor(&p.surface_alt);
+                    self.dc_target.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: rect(x0 + 1.0, tbl_y + 1.0, right - 1.0, tbl_y + 32.0), radiusX: 8.0, radiusY: 8.0 }, &brush);
+                    self.dc_target.FillRectangle(&rect(x0 + 1.0, tbl_y + 18.0, right - 1.0, tbl_y + 32.0), &brush);
+                    self.draw_h_divider(&brush, x0, right, tbl_y + 32.0, p.divider);
+
+                    self.draw_tabular_text("ENGINE COMPARISON", &self.fmt_micro, rect(x0 + 16.0, tbl_y, x0 + 280.0, tbl_y + 32.0), &brush, text_lo)?;
+                    self.draw_tabular_text("GDI (LITE)", &self.fmt_micro_right, rect(x0 + 290.0, tbl_y, x0 + 448.0, tbl_y + 32.0), &brush, if cfg.render_mode == RenderMode::Gdi { accent } else { text_lo })?;
+                    self.draw_tabular_text("DIRECT2D", &self.fmt_micro_right, rect(x0 + 460.0, tbl_y, right - 16.0, tbl_y + 32.0), &brush, if cfg.render_mode == RenderMode::Direct2d { accent } else { text_lo })?;
+
+                    let rows: [(&str, &str, &str); 4] = [
+                        ("Memory Usage", "Very low", "Moderate"),
+                        ("Skin Support", "All 15 skins", "All 15 skins"),
+                        ("CPU Usage", "Minimal", "Minimal"),
+                        ("Visual Quality", "Crisp", "Extra smooth"),
+                    ];
+                    for (idx, (feat, gdi_v, d2d_v)) in rows.iter().enumerate() {
+                        let ry = tbl_y + 32.0 + idx as f32 * 34.0;
+                        self.draw_tabular_text(feat, &self.ui_body, rect(x0 + 16.0, ry, x0 + 284.0, ry + 34.0), &brush, text_hi)?;
+                        self.draw_tabular_text(gdi_v, &self.fmt_micro_right, rect(x0 + 290.0, ry, x0 + 448.0, ry + 34.0), &brush, text_hi)?;
+                        self.draw_tabular_text(d2d_v, &self.fmt_micro_right, rect(x0 + 460.0, ry, right - 16.0, ry + 34.0), &brush, text_lo)?;
+                        if idx + 1 < rows.len() {
+                            self.draw_h_divider(&brush, x0 + 16.0, right - 16.0, ry + 34.0, p.divider);
+                        }
+                    }
+
+                    self.draw_tabular_text(
+                        "Switch anytime — changes apply immediately without restarting.",
+                        &self.ui_micro,
+                        rect(x0 + 4.0, 424.0, right - 4.0, 444.0),
+                        &brush,
+                        text_lo,
+                    )?;
+                }
+                5 => {
+                    // Historical Traffic Statistics Tab
+                    use crate::history::{
+                        HistoryView, LocalDate, days_in_month, first_weekday_mon0,
+                        format_bytes_compact, format_duration, month_name, scale_ratio,
+                    };
+
+                    let sum = hist.store.summary();
+                    let today_tot = sum.today_rx.saturating_add(sum.today_tx);
+                    let avg_week = if sum.week_days > 0 { sum.week_total / sum.week_days as u64 } else { 0 };
+
+                    // Top KPI Summary Strip (4 compact metrics inside 1 flat bordered card)
+                    let kpi_y = 68.0_f32;
+                    let kpi_h = 64.0_f32;
+                    draw_panel(&self.dc_target, &brush, x0, kpi_y, w, kpi_h, 9.0);
+                    let kw = w * 0.25;
+                    let td_s = format_bytes_compact(sum.today_rx);
+                    let tu_s = format_bytes_compact(sum.today_tx);
+                    let kpis: [(&str, String, String); 4] = [
+                        (
+                            "TODAY",
+                            format_bytes(today_tot),
+                            format!("↓ {}  ↑ {}", if td_s.is_empty() { "0B" } else { &td_s }, if tu_s.is_empty() { "0B" } else { &tu_s }),
+                        ),
+                        (
+                            "LAST 7 DAYS",
+                            format_bytes(sum.week_total),
+                            if sum.week_days > 0 { format!("avg {}/day", format_bytes(avg_week)) } else { "No data yet".to_string() },
+                        ),
+                        (
+                            "THIS MONTH",
+                            format_bytes(sum.month_total),
+                            if sum.month_days == 1 { "1 day tracked".to_string() } else { format!("{} days tracked", sum.month_days) },
+                        ),
+                        (
+                            "ALL TIME",
+                            format_bytes(sum.all_total),
+                            if sum.peak_day_total > 0 { format!("peak {}", format_bytes(sum.peak_day_total)) } else { "peak —".to_string() },
+                        ),
+                    ];
+                    for (i, (eyebrow, val, sub)) in kpis.iter().enumerate() {
+                        let kx = x0 + i as f32 * kw;
+                        if i > 0 {
+                            self.draw_v_divider(&brush, kx, kpi_y + 12.0, kpi_y + kpi_h - 12.0, p.divider);
+                        }
+                        self.draw_tabular_text(eyebrow, &self.fmt_micro, rect(kx + 14.0, kpi_y + 9.0, kx + kw - 8.0, kpi_y + 22.0), &brush, text_lo)?;
+                        self.draw_tabular_text(val, &self.ui_title, rect(kx + 14.0, kpi_y + 22.0, kx + kw - 8.0, kpi_y + 42.0), &brush, if i == 0 { accent } else { text_hi })?;
+                        self.draw_tabular_text(sub, &self.fmt_micro, rect(kx + 14.0, kpi_y + 42.0, kx + kw - 8.0, kpi_y + 56.0), &brush, text_lo)?;
+                    }
+
+                    // Calendar month label centered between ‹ and › toolbar buttons
+                    if hist.view == HistoryView::Calendar {
+                        let ml = format!("{} {:04}", month_name(hist.cal_month), hist.cal_year);
+                        self.draw_tabular_text(&ml, &self.ui_center, rect(x0 + 162.0, 144.0, x0 + 278.0, 170.0), &brush, text_hi)?;
+                    }
+
+                    // Main History Card (List or Calendar Heatmap)
+                    let cy = 184.0_f32;
+                    let ch = 384.0_f32;
+                    draw_panel(&self.dc_target, &brush, x0, cy, w, ch, 9.0);
+
+                    if hist.view == HistoryView::List {
+                        // Fixed Table Header Bar
+                        brush.SetColor(&p.surface_alt);
+                        self.dc_target.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: rect(x0 + 1.0, cy + 1.0, right - 1.0, cy + 32.0), radiusX: 8.0, radiusY: 8.0 }, &brush);
+                        self.dc_target.FillRectangle(&rect(x0 + 1.0, cy + 18.0, right - 1.0, cy + 32.0), &brush);
+                        self.draw_h_divider(&brush, x0, right, cy + 32.0, p.divider);
+
+                        self.draw_tabular_text("DATE", &self.fmt_micro, rect(x0 + 14.0, cy, x0 + 150.0, cy + 32.0), &brush, text_lo)?;
+                        self.draw_tabular_text("DOWNLOAD", &self.fmt_micro_right, rect(x0 + 154.0, cy, x0 + 236.0, cy + 32.0), &brush, text_lo)?;
+                        self.draw_tabular_text("UPLOAD", &self.fmt_micro_right, rect(x0 + 242.0, cy, x0 + 320.0, cy + 32.0), &brush, text_lo)?;
+                        self.draw_tabular_text("TOTAL", &self.fmt_micro_right, rect(x0 + 326.0, cy, x0 + 408.0, cy + 32.0), &brush, text_lo)?;
+                        self.draw_tabular_text("PEAK ↓", &self.fmt_micro_right, rect(x0 + 414.0, cy, x0 + 492.0, cy + 32.0), &brush, text_lo)?;
+                        self.draw_tabular_text("USAGE", &self.fmt_micro, rect(x0 + 506.0, cy, right - 14.0, cy + 32.0), &brush, text_lo)?;
+
+                        let rows = hist.store.grouped_rows(hist.group);
+                        let period_total: u64 = rows.iter().map(|r| r.total).sum();
+                        let max_total = rows.iter().map(|r| r.total).max().unwrap_or(0);
+                        let per_page = crate::gallery::HIST_ROWS_PER_PAGE;
+                        let pages = rows.len().div_ceil(per_page).max(1);
+                        let start = (hist.page.min(pages - 1)) * per_page;
+
+                        if rows.is_empty() {
+                            self.draw_tabular_text("No traffic history recorded yet", &self.ui_center, rect(x0 + 20.0, cy + 128.0, right - 20.0, cy + 152.0), &brush, text_hi)?;
+                            self.draw_tabular_text(
+                                "Daily upload, download, and peak speeds are saved automatically as you browse.",
+                                &self.ui_center,
+                                rect(x0 + 40.0, cy + 152.0, right - 40.0, cy + 174.0),
+                                &brush,
+                                text_lo,
+                            )?;
+                        } else {
+                            let down_col = p.down_accent;
+                            let up_col = p.up_accent;
+                            for (ri, r) in rows.iter().skip(start).take(per_page).enumerate() {
+                                let ry = cy + 32.0 + ri as f32 * 38.0;
+                                if hist.hover_row == Some(ri) {
+                                    brush.SetColor(&with_alpha(accent, if p.is_dark { 0.10 } else { 0.06 }));
+                                    self.dc_target.FillRectangle(&rect(x0 + 1.0, ry, right - 1.0, ry + 38.0), &brush);
+                                } else if ri % 2 == 1 {
+                                    brush.SetColor(&with_alpha(text_hi, if p.is_dark { 0.025 } else { 0.02 }));
+                                    self.dc_target.FillRectangle(&rect(x0 + 1.0, ry, right - 1.0, ry + 38.0), &brush);
+                                }
+
+                                self.draw_tabular_text(&r.label, &self.ui_body, rect(x0 + 14.0, ry, x0 + 150.0, ry + 38.0), &brush, text_hi)?;
+                                self.draw_tabular_text(&format_bytes(r.rx), &self.fmt_micro_right, rect(x0 + 154.0, ry, x0 + 236.0, ry + 38.0), &brush, text_lo)?;
+                                self.draw_tabular_text(&format_bytes(r.tx), &self.fmt_micro_right, rect(x0 + 242.0, ry, x0 + 320.0, ry + 38.0), &brush, text_lo)?;
+                                self.draw_tabular_text(&format_bytes(r.total), &self.fmt_micro_right, rect(x0 + 326.0, ry, x0 + 408.0, ry + 38.0), &brush, text_hi)?;
+                                let pk = if r.peak_down > 0.0 { format_speed_cfg(r.peak_down, cfg) } else { "—".to_string() };
+                                self.draw_tabular_text(&pk, &self.fmt_micro_right, rect(x0 + 414.0, ry, x0 + 492.0, ry + 38.0), &brush, text_lo)?;
+
+                                // Split Download + Upload bar inside subtle rounded track
+                                let bx = x0 + 506.0;
+                                let bw = (right - 14.0 - bx).max(40.0);
+                                let by = ry + 14.0;
+                                let bh = 9.0;
+                                brush.SetColor(&p.bar_track);
+                                self.dc_target.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: rect(bx, by, bx + bw, by + bh), radiusX: 3.0, radiusY: 3.0 }, &brush);
+                                let fill_frac = scale_ratio(r.total, max_total, hist.scale);
+                                let fw = (bw * fill_frac).max(if r.total > 0 { 4.0 } else { 0.0 });
+                                if fw > 0.0 {
+                                    let rx_frac = if r.total > 0 { r.rx as f32 / r.total as f32 } else { 0.0 };
+                                    let dw = fw * rx_frac;
+                                    let uw = fw - dw;
+                                    if dw > 0.5 {
+                                        brush.SetColor(&down_col);
+                                        self.dc_target.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: rect(bx, by, bx + dw, by + bh), radiusX: 3.0, radiusY: 3.0 }, &brush);
+                                    }
+                                    if uw > 0.5 {
+                                        brush.SetColor(&up_col);
+                                        self.dc_target.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: rect(bx + dw, by, bx + dw + uw, by + bh), radiusX: 3.0, radiusY: 3.0 }, &brush);
+                                    }
+                                }
+                                if ri + 1 < per_page {
+                                    self.draw_h_divider(&brush, x0 + 14.0, right - 14.0, ry + 38.0, p.divider);
+                                }
+                            }
+                        }
+
+                        // Footer bar
+                        self.draw_h_divider(&brush, x0, right, cy + 340.0, p.divider);
+                        if let Some(note) = &hist.notice {
+                            self.draw_tabular_text(&truncate_chars(note, 62), &self.ui_micro, rect(x0 + 14.0, cy + 342.0, right - 180.0, cy + ch), &brush, accent)?;
+                        } else {
+                            brush.SetColor(&p.down_accent);
+                            self.dc_target.FillEllipse(&D2D1_ELLIPSE { point: D2D_POINT_2F { x: x0 + 20.0, y: cy + 362.0 }, radiusX: 3.5, radiusY: 3.5 }, &brush);
+                            self.draw_tabular_text("Download", &self.fmt_micro, rect(x0 + 28.0, cy + 342.0, x0 + 88.0, cy + ch), &brush, text_lo)?;
+                            brush.SetColor(&p.up_accent);
+                            self.dc_target.FillEllipse(&D2D1_ELLIPSE { point: D2D_POINT_2F { x: x0 + 96.0, y: cy + 362.0 }, radiusX: 3.5, radiusY: 3.5 }, &brush);
+                            self.draw_tabular_text("Upload", &self.fmt_micro, rect(x0 + 104.0, cy + 342.0, x0 + 162.0, cy + ch), &brush, text_lo)?;
+                            if pages > 1 {
+                                self.draw_tabular_text(&format!("{} / {}", hist.page.min(pages - 1) + 1, pages), &self.ui_center, rect(x0 + 204.0, cy + 342.0, x0 + 250.0, cy + ch), &brush, text_hi)?;
+                            } else {
+                                let cnt_lbl = if rows.len() == 1 { "1 entry".to_string() } else { format!("{} entries", rows.len()) };
+                                self.draw_tabular_text(&cnt_lbl, &self.fmt_micro, rect(x0 + 168.0, cy + 342.0, x0 + 260.0, cy + ch), &brush, text_lo)?;
+                            }
+                        }
+                        self.draw_tabular_text(&format!("Total: {}", format_bytes(period_total)), &self.fmt_micro_right, rect(right - 170.0, cy + 342.0, right - 14.0, cy + ch), &brush, text_hi)?;
+                    } else {
+                        // Calendar Heatmap View
+                        let gap = 6.0_f32;
+                        let pad = 14.0_f32;
+                        let cell_w = (w - pad * 2.0 - gap * 6.0) / 7.0;
+                        let cell_h = 45.0_f32;
+                        let gx0 = x0 + pad;
+                        let gy0 = 214.0_f32;
+
+                        // Weekday headers (Mon..Sun)
+                        let dows = ["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"];
+                        for (c, lbl) in dows.iter().enumerate() {
+                            let cx = gx0 + c as f32 * (cell_w + gap);
+                            self.draw_tabular_text(lbl, &self.fmt_micro_center, rect(cx, cy + 8.0, cx + cell_w, cy + 24.0), &brush, text_lo)?;
+                        }
+
+                        let first = first_weekday_mon0(hist.cal_year, hist.cal_month);
+                        let dim = days_in_month(hist.cal_year, hist.cal_month);
+                        let today_key = LocalDate::today().key();
+                        let month_prefix = format!("{:04}-{:02}-", hist.cal_year, hist.cal_month);
+                        let month_max = hist.store.days.iter()
+                            .filter(|(k, _)| k.starts_with(&month_prefix))
+                            .map(|(_, d)| d.total())
+                            .max()
+                            .unwrap_or(0);
+
+                        for d in 1..=dim {
+                            let idx = first + (d - 1) as usize;
+                            let col = (idx % 7) as f32;
+                            let row = (idx / 7) as f32;
+                            let cx = gx0 + col * (cell_w + gap);
+                            let cyc = gy0 + row * (cell_h + gap);
+                            let key = format!("{:04}-{:02}-{:02}", hist.cal_year, hist.cal_month, d);
+                            let total = hist.store.days.get(&key).map(|e| e.total()).unwrap_or(0);
+                            let intensity = scale_ratio(total, month_max, hist.scale);
+                            let is_sel = hist.selected_day == key;
+                            let is_today = today_key == key;
+                            let is_hov = hist.hover_cal_day == Some(d);
+
+                            let rr = D2D1_ROUNDED_RECT { rect: rect(cx, cyc, cx + cell_w, cyc + cell_h), radiusX: 6.0, radiusY: 6.0 };
+                            let fill = if total > 0 {
+                                let a = 0.08 + intensity * if p.is_dark { 0.42 } else { 0.30 };
+                                with_alpha(accent, a)
+                            } else if is_hov {
+                                p.surface_hover
+                            } else {
+                                p.surface_alt
+                            };
+                            brush.SetColor(&fill);
+                            self.dc_target.FillRoundedRectangle(&rr, &brush);
+                            if is_sel {
+                                brush.SetColor(&accent);
+                                self.dc_target.DrawRoundedRectangle(&rr, &brush, 1.7, None);
+                            } else if is_today {
+                                brush.SetColor(&with_alpha(accent, 0.55));
+                                self.dc_target.DrawRoundedRectangle(&rr, &brush, 1.1, None);
+                            } else {
+                                brush.SetColor(&p.border);
+                                self.dc_target.DrawRoundedRectangle(&rr, &brush, 0.8, None);
+                            }
+
+                            let day_col = if is_today || is_sel { if p.is_dark { text_hi } else { accent } } else { text_lo };
+                            self.draw_tabular_text(&d.to_string(), &self.fmt_micro, rect(cx + 6.0, cyc + 3.0, cx + 28.0, cyc + 17.0), &brush, day_col)?;
+                            if total > 0 {
+                                let txt = format_bytes_compact(total);
+                                self.draw_tabular_text(&txt, &self.ui_center, rect(cx + 2.0, cyc + 18.0, cx + cell_w - 2.0, cyc + cell_h - 4.0), &brush, text_hi)?;
+                            }
+                        }
+
+                        // Selected Day Detail Footer
+                        self.draw_h_divider(&brush, x0, right, cy + 340.0, p.divider);
+                        if let Some(note) = &hist.notice {
+                            self.draw_tabular_text(&truncate_chars(note, 72), &self.ui_micro, rect(x0 + 14.0, cy + 342.0, right - 14.0, cy + ch), &brush, accent)?;
+                        } else if let Some(entry) = hist.store.days.get(&hist.selected_day) {
+                            let wd = LocalDate::parse_key(&hist.selected_day).map(|dt| dt.weekday_short()).unwrap_or("");
+                            let detail = format!(
+                                "{} ({})   ·   ↓ {}   ↑ {}   Total {}   Peak ↓ {}   Tracked {}",
+                                hist.selected_day,
+                                wd,
+                                format_bytes(entry.rx),
+                                format_bytes(entry.tx),
+                                format_bytes(entry.total()),
+                                if entry.peak_down > 0.0 { format_speed_cfg(entry.peak_down, cfg) } else { "—".to_string() },
+                                format_duration(entry.active_secs),
+                            );
+                            self.draw_tabular_text(&detail, &self.ui_micro, rect(x0 + 14.0, cy + 342.0, right - 14.0, cy + ch), &brush, text_hi)?;
+                        } else {
+                            let m_tot = hist.store.month_total(hist.cal_year, hist.cal_month);
+                            let line = format!(
+                                "{} — no traffic recorded   ·   {} {:04} Total: {}",
+                                hist.selected_day,
+                                month_name(hist.cal_month),
+                                hist.cal_year,
+                                format_bytes(m_tot)
+                            );
+                            self.draw_tabular_text(&line, &self.ui_micro, rect(x0 + 14.0, cy + 342.0, right - 14.0, cy + ch), &brush, text_lo)?;
+                        }
+                    }
+                }
+                6 => {
                     // Updates Tab
                     use crate::updater::UpdateStatus;
                     draw_panel(&self.dc_target, &brush, x0, 72.0, w, 114.0, 9.0);
@@ -3013,14 +3367,14 @@ impl Renderer {
                     )?;
                     self.draw_h_divider(&brush, x0 + 16.0, right - 16.0, 146.0, p.divider);
                     let (status_line, status_col) = match update_status {
-                        UpdateStatus::Idle => ("Ready — click Check for Updates to query GitHub Releases.".to_string(), text_lo),
-                        UpdateStatus::Checking => ("Contacting api.github.com for the latest release…".to_string(), accent),
+                        UpdateStatus::Idle => ("Ready — click Check for Updates to check for a newer version.".to_string(), text_lo),
+                        UpdateStatus::Checking => ("Checking for updates…".to_string(), accent),
                         UpdateStatus::UpToDate => (
-                            format!("You're up to date (v{} is the latest release).", crate::gallery::installed_version()),
+                            format!("You're up to date (v{} is the latest version).", crate::gallery::installed_version()),
                             if p.is_dark { rgba(0x34D399, 1.0) } else { rgba(0x059669, 1.0) },
                         ),
-                        UpdateStatus::Available(info) => (format!("Update available: {} — ready to download & verify SHA-256.", info.version), accent),
-                        UpdateStatus::Downloading => ("Downloading release & verifying SHA-256 signature…".to_string(), accent),
+                        UpdateStatus::Available(info) => (format!("New version {} is available and ready to install.", info.version), accent),
+                        UpdateStatus::Downloading => ("Downloading and verifying update…".to_string(), accent),
                         UpdateStatus::Failed(msg) => (truncate_chars(msg, 68), p.critical),
                     };
                     self.draw_tabular_text(&status_line, &self.ui_micro, rect(x0 + 16.0, 154.0, right - 16.0, 178.0), &brush, status_col)?;
@@ -3028,28 +3382,98 @@ impl Renderer {
                     // Preferences Card
                     draw_panel(&self.dc_target, &brush, x0, 200.0, w, 64.0, 9.0);
                     self.draw_tabular_text("Check for updates on startup", &self.ui_body, rect(x0 + 16.0, 212.0, right - 72.0, 234.0), &brush, text_hi)?;
-                    self.draw_tabular_text("Checks silently on launch and asks before downloading or installing", &self.ui_micro, rect(x0 + 16.0, 233.0, right - 72.0, 252.0), &brush, text_lo)?;
+                    self.draw_tabular_text("Checks automatically on launch and asks before downloading or installing", &self.ui_micro, rect(x0 + 16.0, 233.0, right - 72.0, 252.0), &brush, text_lo)?;
 
                     // Security & Release Transparency Card
                     draw_panel(&self.dc_target, &brush, x0, 278.0, w, 142.0, 9.0);
-                    self.draw_tabular_text("SECURITY & TRANSPARENCY", &self.fmt_micro, rect(x0 + 16.0, 288.0, right - 16.0, 304.0), &brush, text_lo)?;
+                    self.draw_tabular_text("PRIVACY & UPDATES", &self.fmt_micro, rect(x0 + 16.0, 288.0, right - 16.0, 304.0), &brush, text_lo)?;
                     self.draw_h_divider(&brush, x0 + 16.0, right - 16.0, 310.0, p.divider);
 
-                    self.draw_tabular_text("Update Source", &self.ui_body, rect(x0 + 16.0, 318.0, x0 + 160.0, 344.0), &brush, text_hi)?;
+                    self.draw_tabular_text("Source", &self.ui_body, rect(x0 + 16.0, 318.0, x0 + 160.0, 344.0), &brush, text_hi)?;
                     self.draw_tabular_text("github.com/kumarjaikishan/TrafficMonitor", &self.ui_micro, rect(x0 + 168.0, 318.0, right - 16.0, 344.0), &brush, text_lo)?;
                     self.draw_h_divider(&brush, x0 + 16.0, right - 16.0, 348.0, p.divider);
 
-                    self.draw_tabular_text("Integrity Verification", &self.ui_body, rect(x0 + 16.0, 355.0, x0 + 160.0, 381.0), &brush, text_hi)?;
-                    self.draw_tabular_text("Mandatory SHA-256 check via Windows BCrypt before swap", &self.ui_micro, rect(x0 + 168.0, 355.0, right - 16.0, 381.0), &brush, text_lo)?;
+                    self.draw_tabular_text("Security", &self.ui_body, rect(x0 + 16.0, 355.0, x0 + 160.0, 381.0), &brush, text_hi)?;
+                    self.draw_tabular_text("Verified automatically before installing", &self.ui_micro, rect(x0 + 168.0, 355.0, right - 16.0, 381.0), &brush, text_lo)?;
                     self.draw_h_divider(&brush, x0 + 16.0, right - 16.0, 385.0, p.divider);
 
-                    self.draw_tabular_text("Privacy Guarantee", &self.ui_body, rect(x0 + 16.0, 391.0, x0 + 160.0, 415.0), &brush, text_hi)?;
-                    self.draw_tabular_text("Zero telemetry, analytics, or personal data collection", &self.ui_micro, rect(x0 + 168.0, 391.0, right - 16.0, 415.0), &brush, text_lo)?;
+                    self.draw_tabular_text("Privacy", &self.ui_body, rect(x0 + 16.0, 391.0, x0 + 160.0, 415.0), &brush, text_hi)?;
+                    self.draw_tabular_text("No analytics or personal data collection", &self.ui_micro, rect(x0 + 168.0, 391.0, right - 16.0, 415.0), &brush, text_lo)?;
 
                     self.draw_tabular_text(
-                        "When an update is installed, TrafficMonitor.exe swaps cleanly in place and relaunches automatically.",
+                        "Updates install automatically and restart the app cleanly.",
                         &self.ui_micro,
                         rect(x0 + 4.0, 434.0, right - 4.0, 456.0),
+                        &brush,
+                        text_lo,
+                    )?;
+                }
+                _ => {
+                    // About & Help Tab
+                    let ver_label = format!("v{}", crate::gallery::installed_version());
+                    draw_panel(&self.dc_target, &brush, x0, 72.0, w, 108.0, 9.0);
+                    self.draw_brand_icon(&brush, x0 + 34.0, 100.0, 14.5);
+                    self.draw_tabular_text("TrafficMonitor by webnex labs", &self.ui_title, rect(x0 + 60.0, 82.0, right - 88.0, 102.0), &brush, text_hi)?;
+                    self.draw_tabular_text(
+                        "Lightweight native Rust network, CPU, and RAM monitor for Windows",
+                        &self.ui_micro,
+                        rect(x0 + 60.0, 102.0, right - 88.0, 118.0),
+                        &brush,
+                        text_lo,
+                    )?;
+                    // Version badge pill (single accent tint, flat 1px border)
+                    let pill_r = D2D1_ROUNDED_RECT {
+                        rect: rect(right - 74.0, 88.0, right - 16.0, 112.0),
+                        radiusX: 6.0,
+                        radiusY: 6.0,
+                    };
+                    brush.SetColor(&with_alpha(accent, if p.is_dark { 0.18 } else { 0.11 }));
+                    self.dc_target.FillRoundedRectangle(&pill_r, &brush);
+                    brush.SetColor(&with_alpha(accent, 0.55));
+                    self.dc_target.DrawRoundedRectangle(&pill_r, &brush, 1.0, None);
+                    self.draw_tabular_text(&ver_label, &self.ui_center, pill_r.rect, &brush, if p.is_dark { text_hi } else { accent })?;
+                    self.draw_h_divider(&brush, x0 + 16.0, right - 16.0, 128.0, p.divider);
+
+                    // FAQs Card
+                    draw_panel(&self.dc_target, &brush, x0, 194.0, w, 342.0, 9.0);
+                    self.draw_tabular_text("FREQUENTLY ASKED QUESTIONS", &self.fmt_micro, rect(x0 + 16.0, 203.0, right - 16.0, 219.0), &brush, text_lo)?;
+                    self.draw_h_divider(&brush, x0 + 16.0, right - 16.0, 224.0, p.divider);
+
+                    let faqs: [(&str, &str); 5] = [
+                        (
+                            "Why is memory usage so low?",
+                            "TrafficMonitor is built natively for Windows with no heavy browser or runtime engines.",
+                        ),
+                        (
+                            "Do all skins stay lightweight?",
+                            "Yes. Every skin works smoothly in both GDI (Lite) and Direct2D modes.",
+                        ),
+                        (
+                            "What is the difference between Standard and UltraLite?",
+                            "Standard includes skins, Settings, History, and updates. UltraLite is minimal and offline.",
+                        ),
+                        (
+                            "Does TrafficMonitor collect any data?",
+                            "No. The only optional network request checks for updates on startup.",
+                        ),
+                        (
+                            "How do I reset my settings?",
+                            "Click Open Config Folder above and delete config.json to restore defaults.",
+                        ),
+                    ];
+                    for (idx, (q, a)) in faqs.iter().enumerate() {
+                        let ry = 224.0 + idx as f32 * 61.0;
+                        self.draw_tabular_text(q, &self.ui_body, rect(x0 + 16.0, ry + 10.0, right - 16.0, ry + 29.0), &brush, text_hi)?;
+                        self.draw_tabular_text(a, &self.ui_micro, rect(x0 + 16.0, ry + 30.0, right - 16.0, ry + 49.0), &brush, text_lo)?;
+                        if idx + 1 < faqs.len() {
+                            self.draw_h_divider(&brush, x0 + 16.0, right - 16.0, ry + 61.0, p.divider);
+                        }
+                    }
+
+                    self.draw_tabular_text(
+                        "MIT License  ·  TrafficMonitor by webnex labs  ·  No data collection",
+                        &self.ui_micro,
+                        rect(x0 + 4.0, 548.0, right - 4.0, 570.0),
                         &brush,
                         text_lo,
                     )?;
@@ -3173,6 +3597,146 @@ impl Renderer {
                     }
                 }
             }
+
+            let end_res = self.dc_target.EndDraw(None, None);
+            if end_res.is_err() {
+                return end_res;
+            }
+            let hdc_win = windows::Win32::Graphics::Gdi::GetDC(Some(hwnd));
+            let _ = windows::Win32::Graphics::Gdi::BitBlt(hdc_win, 0, 0, px_w, px_h, Some(dib_hdc), 0, 0, windows::Win32::Graphics::Gdi::SRCCOPY);
+            let _ = windows::Win32::Graphics::Gdi::ReleaseDC(Some(hwnd), hdc_win);
+        }
+        Ok(())
+    }
+
+    /// Custom themed Update Available dialog matching the app's Theme & Accent palette.
+    #[allow(clippy::too_many_arguments)]
+    pub unsafe fn render_update_dialog(
+        &mut self,
+        hwnd: HWND,
+        win_w_dip: f32,
+        win_h_dip: f32,
+        p: &Palette,
+        current_ver: &str,
+        new_ver: &str,
+        status_msg: &str,
+        status_color: D2D1_COLOR_F,
+        later_rect: (f32, f32, f32, f32),
+        upd_rect: (f32, f32, f32, f32),
+        primary_lbl: &str,
+        hover: Option<usize>,
+        busy: bool,
+    ) -> Result<()> {
+        let scale = self.dpi as f32 / 96.0;
+        let px_w = (win_w_dip * scale).ceil() as i32;
+        let px_h = (win_h_dip * scale).ceil() as i32;
+        let dib_hdc = self.ensure_dib(px_w, px_h)?.hdc;
+        let bind_rect = RECT { left: 0, top: 0, right: px_w, bottom: px_h };
+        let accent = p.ui_accent;
+        let text_hi = p.text_primary;
+        let text_lo = p.text_muted;
+        let pad = 22.0_f32;
+        let inner_w = win_w_dip - pad * 2.0;
+        let brush = self.brush.clone();
+
+        unsafe {
+            self.dc_target.BindDC(dib_hdc, &bind_rect)?;
+            self.dc_target.BeginDraw();
+            self.dc_target.Clear(Some(&p.app_bg));
+
+            // Header: Brand icon + title + brand subtitle
+            self.draw_brand_icon(&brush, pad + 18.0, 42.0, 15.0);
+            self.draw_tabular_text("Update Available", &self.ui_title, rect(pad + 46.0, 22.0, win_w_dip - pad, 44.0), &brush, text_hi)?;
+            self.draw_tabular_text("TrafficMonitor by webnex labs", &self.ui_micro, rect(pad + 46.0, 43.0, win_w_dip - pad, 60.0), &brush, text_lo)?;
+
+            // Version transition card
+            let card_y = 76.0_f32;
+            let card_h = 68.0_f32;
+            let card_rr = D2D1_ROUNDED_RECT {
+                rect: rect(pad, card_y, pad + inner_w, card_y + card_h),
+                radiusX: 8.0,
+                radiusY: 8.0,
+            };
+            brush.SetColor(&p.surface);
+            self.dc_target.FillRoundedRectangle(&card_rr, &brush);
+            brush.SetColor(&p.border);
+            self.dc_target.DrawRoundedRectangle(&card_rr, &brush, 1.0, None);
+
+            self.draw_tabular_text("INSTALLED", &self.fmt_micro, rect(pad + 16.0, card_y + 12.0, pad + 130.0, card_y + 26.0), &brush, text_lo)?;
+            self.draw_tabular_text(&format!("v{current_ver}"), &self.ui_title, rect(pad + 16.0, card_y + 28.0, pad + 130.0, card_y + 52.0), &brush, text_hi)?;
+
+            // Arrow between current & new version
+            self.draw_tabular_text("→", &self.ui_center, rect(pad + 106.0, card_y + 28.0, pad + 152.0, card_y + 52.0), &brush, text_lo)?;
+
+            self.draw_tabular_text("LATEST RELEASE", &self.fmt_micro, rect(pad + 166.0, card_y + 12.0, pad + 310.0, card_y + 26.0), &brush, text_lo)?;
+            let new_ver_txt = if new_ver.starts_with('v') { new_ver.to_string() } else { format!("v{new_ver}") };
+            let badge_rr = D2D1_ROUNDED_RECT {
+                rect: rect(pad + 166.0, card_y + 28.0, pad + 244.0, card_y + 52.0),
+                radiusX: 6.0,
+                radiusY: 6.0,
+            };
+            brush.SetColor(&with_alpha(accent, if p.is_dark { 0.20 } else { 0.12 }));
+            self.dc_target.FillRoundedRectangle(&badge_rr, &brush);
+            brush.SetColor(&with_alpha(accent, 0.60));
+            self.dc_target.DrawRoundedRectangle(&badge_rr, &brush, 1.0, None);
+            self.draw_tabular_text(&new_ver_txt, &self.ui_center, badge_rr.rect, &brush, if p.is_dark { text_hi } else { accent })?;
+
+            self.draw_tabular_text("GitHub Releases", &self.fmt_micro_right, rect(pad + 260.0, card_y + 28.0, pad + inner_w - 16.0, card_y + 52.0), &brush, text_lo)?;
+
+            // Security trust strip (3 compact flat pills separated by subtle borders)
+            let strip_y = 156.0_f32;
+            let strip_h = 26.0_f32;
+            let gap = 8.0_f32;
+            let chip_w = (inner_w - gap * 2.0) / 3.0;
+            for (idx, lbl) in ["Secure HTTPS", "Verified Download", "Quick Restart"].iter().enumerate() {
+                let cx = pad + idx as f32 * (chip_w + gap);
+                let rr = D2D1_ROUNDED_RECT {
+                    rect: rect(cx, strip_y, cx + chip_w, strip_y + strip_h),
+                    radiusX: 6.0,
+                    radiusY: 6.0,
+                };
+                brush.SetColor(&p.surface_alt);
+                self.dc_target.FillRoundedRectangle(&rr, &brush);
+                brush.SetColor(&p.border);
+                self.dc_target.DrawRoundedRectangle(&rr, &brush, 1.0, None);
+                self.draw_tabular_text(lbl, &self.ui_center, rr.rect, &brush, text_lo)?;
+            }
+
+            // Status line
+            self.draw_tabular_text(
+                &truncate_chars(status_msg, 72),
+                &self.ui_micro,
+                rect(pad, 192.0, win_w_dip - pad, 212.0),
+                &brush,
+                status_color,
+            )?;
+
+            // Footer divider
+            self.draw_h_divider(&brush, 0.0, win_w_dip, win_h_dip - 62.0, p.divider);
+
+            // Later button
+            let (lx, ly, lw, lh) = later_rect;
+            let later_rr = D2D1_ROUNDED_RECT { rect: rect(lx, ly, lx + lw, ly + lh), radiusX: 6.0, radiusY: 6.0 };
+            brush.SetColor(&if hover == Some(0) && !busy { p.surface_hover } else { p.surface });
+            self.dc_target.FillRoundedRectangle(&later_rr, &brush);
+            brush.SetColor(&p.border);
+            self.dc_target.DrawRoundedRectangle(&later_rr, &brush, 1.0, None);
+            let later_col = if busy { with_alpha(text_lo, 0.5) } else { text_hi };
+            self.draw_tabular_text("Later", &self.ui_center, later_rr.rect, &brush, later_col)?;
+
+            // Primary Update Now / Retry / Updating button
+            let (ux, uy, uw, uh) = upd_rect;
+            let upd_rr = D2D1_ROUNDED_RECT { rect: rect(ux, uy, ux + uw, uy + uh), radiusX: 6.0, radiusY: 6.0 };
+            let fill = if busy {
+                with_alpha(accent, 0.55)
+            } else if hover == Some(1) {
+                with_alpha(accent, 0.88)
+            } else {
+                accent
+            };
+            brush.SetColor(&fill);
+            self.dc_target.FillRoundedRectangle(&upd_rr, &brush);
+            self.draw_tabular_text(primary_lbl, &self.ui_center, upd_rr.rect, &brush, rgba(0xFFFFFF, if busy { 0.85 } else { 1.0 }))?;
 
             let end_res = self.dc_target.EndDraw(None, None);
             if end_res.is_err() {
@@ -3723,6 +4287,42 @@ fn truncate_chars(s: &str, max_chars: usize) -> String {
     let mut out: String = s.chars().take(max_chars.saturating_sub(1)).collect();
     out.push('…');
     out
+}
+
+/// Realistic static sample snapshot for the Skins gallery so previews remain calm,
+/// crisp, and identical without live-updating or burning CPU every second.
+fn static_preview_snapshot() -> Snapshot {
+    let mut down_history = [0.0_f64; HISTORY_LEN];
+    let mut up_history = [0.0_f64; HISTORY_LEN];
+    for i in 0..HISTORY_LEN {
+        let t = i as f64 / (HISTORY_LEN - 1) as f64;
+        // Peak naturally in the left/mid third and taper down on the right so the
+        // right-aligned peak label always sits in clear whitespace above the curve.
+        let envelope = 1.0 - 0.58 * t * t;
+        let wave = (0.36
+            + 0.34 * (t * std::f64::consts::TAU * 1.15 - 0.4).sin().max(-0.2)
+            + 0.14 * (t * std::f64::consts::TAU * 2.6 + 0.3).cos())
+            * envelope;
+        let up_wave = (0.14 + 0.08 * (t * std::f64::consts::TAU * 1.8 + 0.9).sin()) * envelope;
+        down_history[i] = (wave * 10_000_000.0).max(380_000.0);
+        up_history[i] = (up_wave * 4_200_000.0).max(120_000.0);
+    }
+    Snapshot {
+        down_bps: 12_845_000.0,
+        up_bps: 860_000.0,
+        cpu_pct: 28.0,
+        ram_pct: 62.0,
+        ram_used_gb: 9.9,
+        ram_total_gb: 16.0,
+        session_rx: 284_000_000,
+        session_tx: 48_000_000,
+        active_adapter: "Wi-Fi".to_string(),
+        adapters: Vec::new(),
+        down_history,
+        up_history,
+        history_head: 0,
+        history_count: HISTORY_LEN,
+    }
 }
 
 fn create_text_format(

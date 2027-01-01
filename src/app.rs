@@ -1,6 +1,7 @@
 use crate::autostart;
 use crate::config::{Config, DockCorner, RenderMode};
 use crate::fullscreen::is_fullscreen_on_widget_monitor;
+use crate::history::HistoryTracker;
 use crate::lite_renderer::{LiteRenderer, create_lite_tray_icon};
 use crate::lite_skins;
 use crate::metrics::{MetricsCollector, format_bytes, format_speed_cfg};
@@ -53,6 +54,7 @@ const IDM_LOCK: u32 = 110;
 const IDM_AUTO_HIDE_FS: u32 = 111;
 
 const IDM_OPEN_SETTINGS: u32 = 270;
+const IDM_OPEN_HISTORY: u32 = 271;
 
 const IDM_OPEN_TASKMGR: u32 = 301;
 const IDM_AUTOSTART: u32 = 302;
@@ -72,6 +74,7 @@ struct AppState {
     tb_hwnd: HWND,
     cfg: Config,
     metrics: MetricsCollector,
+    history: HistoryTracker,
     // Lazy Direct2D renderers (only allocated when RenderMode::Direct2d is active)
     d2d_renderer: Option<Renderer>,
     d2d_tb_renderer: Option<Renderer>,
@@ -101,6 +104,7 @@ static SHOW_WIDGET_MSG: AtomicU32 = AtomicU32::new(0);
 static OPEN_GALLERY_MSG: AtomicU32 = AtomicU32::new(0);
 static CLOSE_FOR_UPDATE_MSG: AtomicU32 = AtomicU32::new(0);
 static CONFIG_CHANGED_MSG: AtomicU32 = AtomicU32::new(0);
+static FLUSH_HISTORY_MSG: AtomicU32 = AtomicU32::new(0);
 
 thread_local! {
     static APP: RefCell<Option<AppState>> = const { RefCell::new(None) };
@@ -109,6 +113,14 @@ thread_local! {
 fn spawn_settings_ui() {
     if let Ok(exe) = std::env::current_exe() {
         let _ = std::process::Command::new(exe).arg("--settings-ui").spawn();
+    }
+}
+
+fn spawn_history_ui() {
+    if let Ok(exe) = std::env::current_exe() {
+        let _ = std::process::Command::new(exe)
+            .args(["--settings-ui", "--history"])
+            .spawn();
     }
 }
 
@@ -154,6 +166,7 @@ pub fn run(open_gallery_on_start: bool) -> windows::core::Result<()> {
     OPEN_GALLERY_MSG.store(unsafe { RegisterWindowMessageW(w!("TrafficMonitorRs.OpenGallery")) }, Ordering::Relaxed);
     CLOSE_FOR_UPDATE_MSG.store(unsafe { RegisterWindowMessageW(w!("TrafficMonitorRs.CloseForUpdate")) }, Ordering::Relaxed);
     CONFIG_CHANGED_MSG.store(unsafe { RegisterWindowMessageW(w!("TrafficMonitorRs.ConfigChanged")) }, Ordering::Relaxed);
+    FLUSH_HISTORY_MSG.store(unsafe { RegisterWindowMessageW(w!("TrafficMonitorRs.FlushHistory")) }, Ordering::Relaxed);
 
     let hwnd = unsafe {
         CreateWindowExW(
@@ -214,6 +227,7 @@ pub fn run(open_gallery_on_start: bool) -> windows::core::Result<()> {
         tb_hwnd,
         cfg,
         metrics,
+        history: HistoryTracker::new(),
         d2d_renderer,
         d2d_tb_renderer: None,
         gdi_renderer,
@@ -564,6 +578,9 @@ impl AppState {
 
     fn on_tick(&mut self) {
         self.metrics.sample(self.cfg.selected_interface_luid);
+        let s = &self.metrics.snapshot;
+        self.history
+            .record_sample(s.session_rx, s.session_tx, s.down_bps, s.up_bps);
 
         if self.cfg.auto_hide_fullscreen && self.cfg.widget_visible {
             let fs = is_fullscreen_on_widget_monitor(self.hwnd);
@@ -628,12 +645,12 @@ impl AppState {
             }
 
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR(ptr::null()));
-            append_item(menu, IDM_OPEN_SETTINGS, "Settings & Skins…", MF_STRING);
-            let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR(ptr::null()));
-
+            append_item(menu, IDM_OPEN_HISTORY, "Traffic History…", MF_STRING);
             append_item(menu, IDM_OPEN_TASKMGR, "Open Task Manager", MF_STRING);
             append_check(menu, IDM_AUTOSTART, "Launch at Startup", autostart::is_enabled());
             append_item(menu, IDM_RESET_SESSION, "Reset Session Totals", MF_STRING);
+            let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR(ptr::null()));
+            append_item(menu, IDM_OPEN_SETTINGS, "Settings…", MF_STRING);
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR(ptr::null()));
             append_item(menu, IDM_EXIT, "Exit", MF_STRING);
 
@@ -687,6 +704,7 @@ impl AppState {
                 }
             }
             IDM_OPEN_SETTINGS => spawn_settings_ui(),
+            IDM_OPEN_HISTORY => spawn_history_ui(),
             IDM_TOGGLE_TASKBAR => {
                 self.cfg.show_taskbar_wnd = !self.cfg.show_taskbar_wnd;
                 self.cfg.save();
@@ -923,7 +941,29 @@ extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM
     }
     let close_upd_msg = CLOSE_FOR_UPDATE_MSG.load(Ordering::Relaxed);
     if close_upd_msg != 0 && msg == close_upd_msg {
+        APP.with(|cell| {
+            if let Ok(mut guard) = cell.try_borrow_mut()
+                && let Some(st) = guard.as_mut()
+            {
+                st.history.flush();
+            }
+        });
         unsafe { PostQuitMessage(0) };
+        return LRESULT(0);
+    }
+    let flush_msg = FLUSH_HISTORY_MSG.load(Ordering::Relaxed);
+    if flush_msg != 0 && msg == flush_msg {
+        APP.with(|cell| {
+            if let Ok(mut guard) = cell.try_borrow_mut()
+                && let Some(st) = guard.as_mut()
+            {
+                if wparam.0 == 1 {
+                    st.history.reset_pending();
+                } else {
+                    st.history.flush();
+                }
+            }
+        });
         return LRESULT(0);
     }
     let cfg_msg = CONFIG_CHANGED_MSG.load(Ordering::Relaxed);
@@ -1133,6 +1173,7 @@ extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM
                     && let Some(st) = guard.as_mut()
                 {
                     unsafe { let _ = KillTimer(Some(hwnd), TIMER_TICK_ID); }
+                    st.history.flush();
                     st.remove_tray_icon();
                 }
             });

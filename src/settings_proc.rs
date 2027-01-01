@@ -11,10 +11,11 @@ use windows::Win32::System::Threading::CreateMutexW;
 use windows::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext,
 };
+use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::{
     DispatchMessageW, FindWindowW, GetMessageW, MB_ICONERROR, MB_OK, MSG, MessageBoxW,
-    PostMessageW, RegisterWindowMessageW, SetForegroundWindow, SetTimer, TranslateMessage,
-    WM_TIMER,
+    PostMessageW, RegisterWindowMessageW, SW_SHOWNORMAL, SetForegroundWindow, SetTimer,
+    TranslateMessage, WM_TIMER,
 };
 use windows::core::{PCWSTR, w};
 
@@ -144,11 +145,14 @@ fn poll_background_and_tick() {
             && let Some(h) = g.as_mut()
         {
             h.metrics.sample(h.cfg.selected_interface_luid);
+            let mut status_changed = false;
             if let Some(next) = upd {
                 h.update_status = next;
+                status_changed = true;
             }
             if let Some(Err(err)) = dl {
                 h.update_status = UpdateStatus::Failed(err.clone());
+                status_changed = true;
                 let wide: Vec<u16> = err.encode_utf16().chain(std::iter::once(0)).collect();
                 unsafe {
                     let _ = MessageBoxW(
@@ -159,7 +163,11 @@ fn poll_background_and_tick() {
                     );
                 }
             }
-            gallery::sync_state(h.cfg.clone(), h.metrics.snapshot.clone(), h.update_status.clone());
+            // Keep Skins (tab 0) static and skip History (tab 5) disk churn on timer ticks.
+            let t = gallery::active_tab();
+            if (t != 0 && t != 5) || status_changed {
+                gallery::sync_state(h.cfg.clone(), h.metrics.snapshot.clone(), h.update_status.clone());
+            }
         }
     });
 }
@@ -235,6 +243,44 @@ fn on_action(action: GalleryAction) {
                         spawn_install(info);
                     }
                 }
+                GalleryAction::OpenGitHub => {
+                    open_shell("https://github.com/kumarjaikishan/TrafficMonitor");
+                    return;
+                }
+                GalleryAction::OpenReleases => {
+                    open_shell("https://github.com/kumarjaikishan/TrafficMonitor/releases");
+                    return;
+                }
+                GalleryAction::OpenConfigFolder => {
+                    if let Some(path) = Config::config_path()
+                        && let Some(dir) = path.parent()
+                    {
+                        let _ = std::fs::create_dir_all(dir);
+                        open_shell(&dir.to_string_lossy());
+                    }
+                    return;
+                }
+                GalleryAction::SetHistoryView(_)
+                | GalleryAction::SetHistoryGroup(_)
+                | GalleryAction::SetHistoryScale(_)
+                | GalleryAction::HistoryPrevPage
+                | GalleryAction::HistoryNextPage
+                | GalleryAction::HistoryPrevMonth
+                | GalleryAction::HistoryNextMonth => return,
+                GalleryAction::ExportHistoryCsv => {
+                    let msg = match gallery::export_history_now() {
+                        Ok(p) => format!("Saved CSV to {}", p.to_string_lossy()),
+                        Err(e) => e,
+                    };
+                    gallery::set_history_notice(Some(msg));
+                    return;
+                }
+                GalleryAction::ClearHistoryClick => {
+                    crate::history::HistoryStore::clear_disk();
+                    gallery::flush_daemon_history(true);
+                    gallery::reload_history_view(Some("Traffic history cleared.".to_string()));
+                    return;
+                }
             }
             let _ = RenderMode::Gdi;
             if save_and_notify {
@@ -257,4 +303,18 @@ fn spawn_install(info: ReleaseInfo) {
             *slot = Some(res);
         }
     });
+}
+
+fn open_shell(target: &str) {
+    let wide: Vec<u16> = target.encode_utf16().chain(std::iter::once(0)).collect();
+    unsafe {
+        let _ = ShellExecuteW(
+            None,
+            w!("open"),
+            PCWSTR(wide.as_ptr()),
+            None,
+            None,
+            SW_SHOWNORMAL,
+        );
+    }
 }

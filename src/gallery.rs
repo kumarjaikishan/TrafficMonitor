@@ -2,6 +2,10 @@ use crate::config::{
     ColorStyle, Config, FontWeightKind, RenderMode, SkinKind, TaskbarBgMode, TaskbarColorMode,
     TaskbarLayout, ThemeMode, UnitMode,
 };
+use crate::history::{
+    HistoryGroup, HistoryScale, HistoryStore, HistoryView, LocalDate, days_in_month,
+    first_weekday_mon0, month_name,
+};
 use crate::metrics::Snapshot;
 use crate::renderer::{Renderer, UiBtnKind, UiButton, available_fonts};
 use crate::updater::{CURRENT_VERSION, UpdateStatus};
@@ -14,11 +18,12 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CS_HREDRAW, CS_VREDRAW, CreateWindowExW, DefWindowProcW, DestroyWindow, GetSystemMetrics,
-    HWND_TOP, ICON_BIG, ICON_SMALL, IDC_ARROW, LoadCursorW, LoadIconW, RegisterClassExW,
-    SM_CXSCREEN, SM_CYSCREEN, SW_SHOW, SWP_NOZORDER, SendMessageW, SetForegroundWindow,
-    SetWindowPos, ShowWindow, WM_CLOSE, WM_DESTROY, WM_KEYDOWN, WM_LBUTTONDOWN, WM_MOUSEMOVE,
-    WM_PAINT, WM_SETICON, WNDCLASSEXW, WS_CAPTION, WS_SYSMENU,
+    CS_HREDRAW, CS_VREDRAW, CreateWindowExW, DefWindowProcW, DestroyWindow, FindWindowW,
+    GetSystemMetrics, HWND_TOP, ICON_BIG, ICON_SMALL, IDC_ARROW, LoadCursorW, LoadIconW,
+    RegisterClassExW, RegisterWindowMessageW, SM_CXSCREEN, SM_CYSCREEN, SMTO_ABORTIFHUNG,
+    SW_SHOW, SWP_NOZORDER, SendMessageTimeoutW, SendMessageW, SetForegroundWindow, SetWindowPos,
+    ShowWindow, WM_CLOSE, WM_DESTROY, WM_KEYDOWN, WM_LBUTTONDOWN, WM_MOUSEMOVE, WM_PAINT,
+    WM_SETICON, WNDCLASSEXW, WS_CAPTION, WS_SYSMENU,
 };
 use windows::core::{PCWSTR, w};
 
@@ -72,6 +77,88 @@ pub enum GalleryAction {
     ToggleAutoCheckUpdates,
     CheckUpdatesNow,
     InstallUpdateNow,
+    OpenGitHub,
+    OpenReleases,
+    OpenConfigFolder,
+    SetHistoryView(HistoryView),
+    SetHistoryGroup(HistoryGroup),
+    SetHistoryScale(HistoryScale),
+    HistoryPrevPage,
+    HistoryNextPage,
+    HistoryPrevMonth,
+    HistoryNextMonth,
+    ExportHistoryCsv,
+    ClearHistoryClick,
+}
+
+pub const HIST_ROWS_PER_PAGE: usize = 8;
+
+pub struct HistoryUiState {
+    pub store: HistoryStore,
+    pub view: HistoryView,
+    pub group: HistoryGroup,
+    pub scale: HistoryScale,
+    pub page: usize,
+    pub cal_year: i32,
+    pub cal_month: u32,
+    pub selected_day: String,
+    pub hover_row: Option<usize>,
+    pub hover_cal_day: Option<u32>,
+    pub clear_armed: bool,
+    pub notice: Option<String>,
+}
+
+impl HistoryUiState {
+    fn new() -> Self {
+        let today = LocalDate::today();
+        Self {
+            store: HistoryStore::default(),
+            view: HistoryView::List,
+            group: HistoryGroup::Day,
+            scale: HistoryScale::Log,
+            page: 0,
+            cal_year: today.year,
+            cal_month: today.month,
+            selected_day: today.key(),
+            hover_row: None,
+            hover_cal_day: None,
+            clear_armed: false,
+            notice: None,
+        }
+    }
+
+    pub fn reload_from_disk(&mut self) {
+        flush_daemon_history(false);
+        self.store = HistoryStore::load();
+        let total_rows = self.store.grouped_rows(self.group).len();
+        let max_page = total_rows.saturating_sub(1) / HIST_ROWS_PER_PAGE;
+        if self.page > max_page {
+            self.page = max_page;
+        }
+    }
+}
+
+pub fn flush_daemon_history(reset_pending: bool) {
+    let msg_id = unsafe { RegisterWindowMessageW(w!("TrafficMonitorRs.FlushHistory")) };
+    if msg_id == 0 {
+        return;
+    }
+    if let Ok(main_hwnd) = unsafe { FindWindowW(w!("TrafficMonitorRsClass"), None) }
+        && !main_hwnd.is_invalid()
+    {
+        let mut _res = 0usize;
+        unsafe {
+            let _ = SendMessageTimeoutW(
+                main_hwnd,
+                msg_id,
+                WPARAM(if reset_pending { 1 } else { 0 }),
+                LPARAM(0),
+                SMTO_ABORTIFHUNG,
+                250,
+                Some(&mut _res),
+            );
+        }
+    }
 }
 
 struct GalleryState {
@@ -81,10 +168,12 @@ struct GalleryState {
     cfg: Config,
     snapshot: Snapshot,
     update_status: UpdateStatus,
+    hist: HistoryUiState,
     fonts: Vec<String>,
     hover_btn: Option<usize>,
     hover_skin: Option<usize>,
     hover_color: Option<usize>,
+    hover_engine: Option<usize>,
     tracking: bool,
     on_action: fn(GalleryAction),
 }
@@ -99,6 +188,7 @@ fn build_buttons(
     cfg: &Config,
     fonts: &[String],
     update_status: &UpdateStatus,
+    hist: &HistoryUiState,
 ) -> Vec<(UiButton, GalleryAction)> {
     let mut out = Vec::new();
     let push = |out: &mut Vec<(UiButton, GalleryAction)>,
@@ -124,22 +214,25 @@ fn build_buttons(
         ));
     };
 
-    // Left Sidebar Navigation (5 tabs)
+    // Left Sidebar Navigation (8 tabs)
     let nav_items = [
         "Skins",
         "Display & Units",
         "Taskbar",
         "Typography",
+        "Rendering",
+        "History",
         "Updates",
+        "About & Help",
     ];
     for (i, lbl) in nav_items.iter().enumerate() {
-        let y = 92.0 + i as f32 * 35.0;
+        let y = 88.0 + i as f32 * 30.0;
         push(
             &mut out,
             10.0,
             y,
             SIDEBAR_W_DIP - 20.0,
-            32.0,
+            27.0,
             lbl,
             tab == i,
             UiBtnKind::NavItem,
@@ -187,11 +280,9 @@ fn build_buttons(
             // Skins grid handled by hit_skin_or_color
         }
         1 => {
-            // Display & Units Tab
+            // Display & Units Tab (Rendering moved to its own sidebar tab!)
             let c1_y = 122.0;
-            push(&mut out, x0 + 206.0, c1_y + 18.0, 42.0, 22.0, "", cfg.widget_visible, UiBtnKind::Switch, GalleryAction::ToggleMainWindow);
-            push(&mut out, right - 186.0, c1_y + 17.0, 86.0, 24.0, "GDI (Lite)", cfg.render_mode == RenderMode::Gdi, UiBtnKind::Segment, GalleryAction::SetRenderMode(RenderMode::Gdi));
-            push(&mut out, right - 94.0, c1_y + 17.0, 80.0, 24.0, "Direct2D", cfg.render_mode == RenderMode::Direct2d, UiBtnKind::Segment, GalleryAction::SetRenderMode(RenderMode::Direct2d));
+            push(&mut out, right - 58.0, c1_y + 18.0, 42.0, 22.0, "", cfg.widget_visible, UiBtnKind::Switch, GalleryAction::ToggleMainWindow);
 
             let c2_y = 190.0;
             push(&mut out, x0 + 96.0, c2_y + 12.0, 56.0, 24.0, "Auto", cfg.units == UnitMode::Auto, UiBtnKind::Segment, GalleryAction::SetUnitMode(UnitMode::Auto));
@@ -278,7 +369,49 @@ fn build_buttons(
                 push(&mut out, fx, fy, col_w, 38.0, fam, cfg.font_family.eq_ignore_ascii_case(fam), UiBtnKind::FontItem, GalleryAction::SetFontFamily(fam.clone()));
             }
         }
-        _ => {
+        4 => {
+            // Rendering Engine Tab — cards themselves are clickable via hit_rendering_card
+        }
+        5 => {
+            // History Tab Toolbar (y = 144, h = 28)
+            let ty = 144.0;
+            let th = 26.0;
+            push(&mut out, x0, ty, 50.0, th, "List", hist.view == HistoryView::List, UiBtnKind::Segment, GalleryAction::SetHistoryView(HistoryView::List));
+            push(&mut out, x0 + 54.0, ty, 68.0, th, "Calendar", hist.view == HistoryView::Calendar, UiBtnKind::Segment, GalleryAction::SetHistoryView(HistoryView::Calendar));
+
+            if hist.view == HistoryView::List {
+                let gx = x0 + 132.0;
+                push(&mut out, gx, ty, 44.0, th, "Day", hist.group == HistoryGroup::Day, UiBtnKind::Segment, GalleryAction::SetHistoryGroup(HistoryGroup::Day));
+                push(&mut out, gx + 48.0, ty, 48.0, th, "Week", hist.group == HistoryGroup::Week, UiBtnKind::Segment, GalleryAction::SetHistoryGroup(HistoryGroup::Week));
+                push(&mut out, gx + 100.0, ty, 54.0, th, "Month", hist.group == HistoryGroup::Month, UiBtnKind::Segment, GalleryAction::SetHistoryGroup(HistoryGroup::Month));
+                push(&mut out, gx + 158.0, ty, 44.0, th, "Year", hist.group == HistoryGroup::Year, UiBtnKind::Segment, GalleryAction::SetHistoryGroup(HistoryGroup::Year));
+            } else {
+                let mx = x0 + 132.0;
+                push(&mut out, mx, ty, 28.0, th, "‹", false, UiBtnKind::Stepper, GalleryAction::HistoryPrevMonth);
+                push(&mut out, mx + 148.0, ty, 28.0, th, "›", false, UiBtnKind::Stepper, GalleryAction::HistoryNextMonth);
+                let _ = month_name(hist.cal_month);
+            }
+
+            let sx = x0 + 344.0;
+            push(&mut out, sx, ty, 52.0, th, "Linear", hist.scale == HistoryScale::Linear, UiBtnKind::Segment, GalleryAction::SetHistoryScale(HistoryScale::Linear));
+            push(&mut out, sx + 56.0, ty, 42.0, th, "Log", hist.scale == HistoryScale::Log, UiBtnKind::Segment, GalleryAction::SetHistoryScale(HistoryScale::Log));
+
+            let clear_lbl = if hist.clear_armed { "Confirm?" } else { "Clear" };
+            let clear_w = if hist.clear_armed { 70.0 } else { 54.0 };
+            push(&mut out, right - clear_w, ty, clear_w, th, clear_lbl, hist.clear_armed, UiBtnKind::Segment, GalleryAction::ClearHistoryClick);
+            push(&mut out, right - clear_w - 6.0 - 82.0, ty, 82.0, th, "Export CSV", false, UiBtnKind::Segment, GalleryAction::ExportHistoryCsv);
+
+            // List view pagination controls (when > 1 page)
+            if hist.view == HistoryView::List {
+                let total_rows = hist.store.grouped_rows(hist.group).len();
+                let pages = (total_rows + HIST_ROWS_PER_PAGE - 1) / HIST_ROWS_PER_PAGE;
+                if pages > 1 {
+                    push(&mut out, x0 + 178.0, 535.0, 26.0, 22.0, "‹", false, UiBtnKind::Stepper, GalleryAction::HistoryPrevPage);
+                    push(&mut out, x0 + 250.0, 535.0, 26.0, 22.0, "›", false, UiBtnKind::Stepper, GalleryAction::HistoryNextPage);
+                }
+            }
+        }
+        6 => {
             // Updates Tab
             match update_status {
                 UpdateStatus::Available(info) => {
@@ -357,6 +490,42 @@ fn build_buttons(
                 GalleryAction::ToggleAutoCheckUpdates,
             );
         }
+        _ => {
+            // About & Help Tab — quick links row inside top brand card
+            push(
+                &mut out,
+                x0 + 16.0,
+                140.0,
+                122.0,
+                28.0,
+                "GitHub Repo",
+                false,
+                UiBtnKind::Primary,
+                GalleryAction::OpenGitHub,
+            );
+            push(
+                &mut out,
+                x0 + 148.0,
+                140.0,
+                104.0,
+                28.0,
+                "Releases",
+                false,
+                UiBtnKind::Segment,
+                GalleryAction::OpenReleases,
+            );
+            push(
+                &mut out,
+                x0 + 262.0,
+                140.0,
+                148.0,
+                28.0,
+                "Open Config Folder",
+                false,
+                UiBtnKind::Segment,
+                GalleryAction::OpenConfigFolder,
+            );
+        }
     }
 
     out
@@ -375,10 +544,13 @@ pub fn open_or_focus(
             if let Ok(mut guard) = c.try_borrow_mut()
                 && let Some(st) = guard.as_mut()
             {
-                st.tab = initial_tab.min(4);
+                st.tab = initial_tab.min(7);
                 st.cfg = cfg;
                 st.snapshot = snapshot;
                 st.update_status = update_status;
+                if st.tab == 5 {
+                    st.hist.reload_from_disk();
+                }
             }
         });
         unsafe {
@@ -415,7 +587,7 @@ pub fn open_or_focus(
         CreateWindowExW(
             Default::default(),
             GALLERY_CLASS,
-            w!("TrafficMonitor by webnex labs — Settings & Skins"),
+            w!("TrafficMonitor by webnex labs — Settings"),
             style,
             100,
             100,
@@ -464,18 +636,25 @@ pub fn open_or_focus(
     };
 
     let fonts = available_fonts();
+    let tab = initial_tab.min(7);
+    let mut hist = HistoryUiState::new();
+    if tab == 5 {
+        hist.reload_from_disk();
+    }
     GALLERY.with(|c| {
         *c.borrow_mut() = Some(GalleryState {
             hwnd,
             renderer,
-            tab: initial_tab.min(4),
+            tab,
             cfg,
             snapshot,
             update_status,
+            hist,
             fonts,
             hover_btn: None,
             hover_skin: None,
             hover_color: None,
+            hover_engine: None,
             tracking: false,
             on_action,
         });
@@ -490,6 +669,107 @@ pub fn open_or_focus(
 
 pub fn is_open() -> bool {
     GALLERY.with(|c| c.try_borrow().ok().and_then(|g| g.as_ref().map(|_| ())).is_some())
+}
+
+pub fn active_tab() -> usize {
+    GALLERY.with(|c| c.try_borrow().ok().and_then(|g| g.as_ref().map(|s| s.tab)).unwrap_or(0))
+}
+
+pub fn reload_history_view(notice: Option<String>) {
+    GALLERY.with(|c| {
+        if let Ok(mut guard) = c.try_borrow_mut()
+            && let Some(st) = guard.as_mut()
+        {
+            st.hist.reload_from_disk();
+            st.hist.clear_armed = false;
+            st.hist.notice = notice;
+            unsafe {
+                let _ = InvalidateRect(Some(st.hwnd), None, false);
+            }
+        }
+    });
+}
+
+pub fn set_history_notice(notice: Option<String>) {
+    GALLERY.with(|c| {
+        if let Ok(mut guard) = c.try_borrow_mut()
+            && let Some(st) = guard.as_mut()
+        {
+            st.hist.notice = notice;
+            st.hist.clear_armed = false;
+            unsafe {
+                let _ = InvalidateRect(Some(st.hwnd), None, false);
+            }
+        }
+    });
+}
+
+pub fn export_history_now() -> Result<std::path::PathBuf, String> {
+    GALLERY.with(|c| {
+        let Ok(mut guard) = c.try_borrow_mut() else {
+            return Err("Settings UI busy".to_string());
+        };
+        let Some(st) = guard.as_mut() else {
+            return Err("Settings UI closed".to_string());
+        };
+        st.hist.reload_from_disk();
+        st.hist.store.export_csv()
+    })
+}
+
+fn hit_rendering_card(tab: usize, dip_x: f32, dip_y: f32) -> Option<usize> {
+    if tab != 4 {
+        return None;
+    }
+    let gap = 12.0_f32;
+    let cw = (CONTENT_W_DIP - gap) * 0.5;
+    let cy = 72.0_f32;
+    let ch = 152.0_f32;
+    if dip_y >= cy && dip_y <= cy + ch {
+        if dip_x >= CONTENT_X_DIP && dip_x <= CONTENT_X_DIP + cw {
+            return Some(0); // GDI (Lite)
+        }
+        if dip_x >= CONTENT_X_DIP + cw + gap && dip_x <= CONTENT_X_DIP + CONTENT_W_DIP {
+            return Some(1); // Direct2D
+        }
+    }
+    None
+}
+
+fn hit_history_target(tab: usize, hist: &HistoryUiState, dip_x: f32, dip_y: f32) -> (Option<usize>, Option<u32>) {
+    if tab != 5 {
+        return (None, None);
+    }
+    if hist.view == HistoryView::List {
+        if dip_x >= CONTENT_X_DIP && dip_x <= CONTENT_X_DIP + CONTENT_W_DIP && dip_y >= 216.0 && dip_y < 216.0 + HIST_ROWS_PER_PAGE as f32 * 38.0 {
+            let row = ((dip_y - 216.0) / 38.0) as usize;
+            let total_rows = hist.store.grouped_rows(hist.group).len();
+            let start = hist.page * HIST_ROWS_PER_PAGE;
+            if start + row < total_rows {
+                return (Some(row), None);
+            }
+        }
+    } else {
+        let gap = 6.0_f32;
+        let pad = 14.0_f32;
+        let cw = (CONTENT_W_DIP - pad * 2.0 - gap * 6.0) / 7.0;
+        let ch = 45.0_f32;
+        let gx0 = CONTENT_X_DIP + pad;
+        let gy0 = 214.0_f32;
+        let first = first_weekday_mon0(hist.cal_year, hist.cal_month);
+        let dim = days_in_month(hist.cal_year, hist.cal_month);
+        for d in 1..=dim {
+            let idx = first + (d - 1) as usize;
+            let col = (idx % 7) as f32;
+            let row = (idx / 7) as f32;
+            let x = gx0 + col * (cw + gap);
+            let y = gy0 + row * (ch + gap);
+            if dip_x >= x && dip_x <= x + cw && dip_y >= y && dip_y <= y + ch {
+                return (None, Some(d));
+            }
+        }
+    }
+    (None, None)
 }
 
 pub fn sync_state(cfg: Config, snapshot: Snapshot, update_status: UpdateStatus) {
@@ -567,7 +847,7 @@ extern "system" fn gallery_wnd_proc(
                 if let Ok(mut guard) = c.try_borrow_mut()
                     && let Some(st) = guard.as_mut()
                 {
-                    let pairs = build_buttons(st.tab, &st.cfg, &st.fonts, &st.update_status);
+                    let pairs = build_buttons(st.tab, &st.cfg, &st.fonts, &st.update_status, &st.hist);
                     let buttons: Vec<UiButton> = pairs.into_iter().map(|(b, _)| b).collect();
                     let _ = unsafe {
                         st.renderer.render_settings_window(
@@ -578,10 +858,12 @@ extern "system" fn gallery_wnd_proc(
                             &st.cfg,
                             &st.snapshot,
                             &st.update_status,
+                            &st.hist,
                             &buttons,
                             st.hover_btn,
                             st.hover_skin,
                             st.hover_color,
+                            st.hover_engine,
                         )
                     };
                 }
@@ -597,7 +879,7 @@ extern "system" fn gallery_wnd_proc(
                 if let Ok(mut guard) = c.try_borrow_mut()
                     && let Some(st) = guard.as_mut()
                 {
-                    let pairs = build_buttons(st.tab, &st.cfg, &st.fonts, &st.update_status);
+                    let pairs = build_buttons(st.tab, &st.cfg, &st.fonts, &st.update_status, &st.hist);
                     let hb = pairs.iter().position(|(b, _)| {
                         dx >= b.x && dx <= b.x + b.w && dy >= b.y && dy <= b.y + b.h
                     });
@@ -606,10 +888,25 @@ extern "system" fn gallery_wnd_proc(
                     } else {
                         (None, None)
                     };
-                    if st.hover_btn != hb || st.hover_skin != hs || st.hover_color != hc {
+                    let he = if hb.is_none() { hit_rendering_card(st.tab, dx, dy) } else { None };
+                    let (hrow, hcal) = if hb.is_none() {
+                        hit_history_target(st.tab, &st.hist, dx, dy)
+                    } else {
+                        (None, None)
+                    };
+                    if st.hover_btn != hb
+                        || st.hover_skin != hs
+                        || st.hover_color != hc
+                        || st.hover_engine != he
+                        || st.hist.hover_row != hrow
+                        || st.hist.hover_cal_day != hcal
+                    {
                         st.hover_btn = hb;
                         st.hover_skin = hs;
                         st.hover_color = hc;
+                        st.hover_engine = he;
+                        st.hist.hover_row = hrow;
+                        st.hist.hover_cal_day = hcal;
                         unsafe {
                             let _ = InvalidateRect(Some(hwnd), None, false);
                         }
@@ -635,10 +932,19 @@ extern "system" fn gallery_wnd_proc(
                     && let Some(st) = guard.as_mut()
                 {
                     st.tracking = false;
-                    if st.hover_btn.is_some() || st.hover_skin.is_some() || st.hover_color.is_some() {
+                    if st.hover_btn.is_some()
+                        || st.hover_skin.is_some()
+                        || st.hover_color.is_some()
+                        || st.hover_engine.is_some()
+                        || st.hist.hover_row.is_some()
+                        || st.hist.hover_cal_day.is_some()
+                    {
                         st.hover_btn = None;
                         st.hover_skin = None;
                         st.hover_color = None;
+                        st.hover_engine = None;
+                        st.hist.hover_row = None;
+                        st.hist.hover_cal_day = None;
                         unsafe {
                             let _ = InvalidateRect(Some(hwnd), None, false);
                         }
@@ -654,21 +960,105 @@ extern "system" fn gallery_wnd_proc(
                     return None;
                 };
                 let st = guard.as_mut()?;
-                let pairs = build_buttons(st.tab, &st.cfg, &st.fonts, &st.update_status);
+                let pairs = build_buttons(st.tab, &st.cfg, &st.fonts, &st.update_status, &st.hist);
                 if let Some((_, act)) = pairs.into_iter().find(|(b, _)| {
                     dx >= b.x && dx <= b.x + b.w && dy >= b.y && dy <= b.y + b.h
                 }) {
-                    if let GalleryAction::SwitchTab(t) = act {
-                        st.tab = t;
-                        st.hover_btn = None;
-                        st.hover_skin = None;
-                        st.hover_color = None;
-                        unsafe {
-                            let _ = InvalidateRect(Some(hwnd), None, false);
+                    match act {
+                        GalleryAction::SwitchTab(t) => {
+                            st.tab = t;
+                            st.hover_btn = None;
+                            st.hover_skin = None;
+                            st.hover_color = None;
+                            st.hover_engine = None;
+                            st.hist.hover_row = None;
+                            st.hist.hover_cal_day = None;
+                            st.hist.clear_armed = false;
+                            st.hist.notice = None;
+                            if t == 5 {
+                                st.hist.reload_from_disk();
+                            }
+                            unsafe {
+                                let _ = InvalidateRect(Some(hwnd), None, false);
+                            }
+                            return None;
                         }
-                        return None;
+                        GalleryAction::SetHistoryView(v) => {
+                            st.hist.view = v;
+                            st.hist.clear_armed = false;
+                            st.hist.notice = None;
+                            unsafe { let _ = InvalidateRect(Some(hwnd), None, false); }
+                            return None;
+                        }
+                        GalleryAction::SetHistoryGroup(g) => {
+                            st.hist.group = g;
+                            st.hist.page = 0;
+                            st.hist.clear_armed = false;
+                            st.hist.notice = None;
+                            unsafe { let _ = InvalidateRect(Some(hwnd), None, false); }
+                            return None;
+                        }
+                        GalleryAction::SetHistoryScale(sc) => {
+                            st.hist.scale = sc;
+                            unsafe { let _ = InvalidateRect(Some(hwnd), None, false); }
+                            return None;
+                        }
+                        GalleryAction::HistoryPrevPage => {
+                            st.hist.page = st.hist.page.saturating_sub(1);
+                            unsafe { let _ = InvalidateRect(Some(hwnd), None, false); }
+                            return None;
+                        }
+                        GalleryAction::HistoryNextPage => {
+                            let total = st.hist.store.grouped_rows(st.hist.group).len();
+                            let max_p = total.saturating_sub(1) / HIST_ROWS_PER_PAGE;
+                            if st.hist.page < max_p {
+                                st.hist.page += 1;
+                            }
+                            unsafe { let _ = InvalidateRect(Some(hwnd), None, false); }
+                            return None;
+                        }
+                        GalleryAction::HistoryPrevMonth => {
+                            if st.hist.cal_month <= 1 {
+                                st.hist.cal_month = 12;
+                                st.hist.cal_year -= 1;
+                            } else {
+                                st.hist.cal_month -= 1;
+                            }
+                            unsafe { let _ = InvalidateRect(Some(hwnd), None, false); }
+                            return None;
+                        }
+                        GalleryAction::HistoryNextMonth => {
+                            if st.hist.cal_month >= 12 {
+                                st.hist.cal_month = 1;
+                                st.hist.cal_year += 1;
+                            } else {
+                                st.hist.cal_month += 1;
+                            }
+                            unsafe { let _ = InvalidateRect(Some(hwnd), None, false); }
+                            return None;
+                        }
+                        GalleryAction::ClearHistoryClick => {
+                            if !st.hist.clear_armed {
+                                st.hist.clear_armed = true;
+                                st.hist.notice = Some("Click Confirm? again to erase all saved history.".to_string());
+                                unsafe { let _ = InvalidateRect(Some(hwnd), None, false); }
+                                return None;
+                            }
+                        }
+                        _ => {}
                     }
                     return Some((st.on_action, act));
+                }
+                if let Some(eng) = hit_rendering_card(st.tab, dx, dy) {
+                    let mode = if eng == 0 { RenderMode::Gdi } else { RenderMode::Direct2d };
+                    return Some((st.on_action, GalleryAction::SetRenderMode(mode)));
+                }
+                let (_, hcal) = hit_history_target(st.tab, &st.hist, dx, dy);
+                if let Some(day) = hcal {
+                    st.hist.selected_day = format!("{:04}-{:02}-{:02}", st.hist.cal_year, st.hist.cal_month, day);
+                    st.hist.notice = None;
+                    unsafe { let _ = InvalidateRect(Some(hwnd), None, false); }
+                    return None;
                 }
                 let (hs, hc) = hit_skin_or_color(st.tab, dx, dy);
                 if let Some(i) = hs {

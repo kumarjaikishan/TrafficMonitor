@@ -5,6 +5,7 @@ mod autostart;
 mod config;
 mod fullscreen;
 mod gallery;
+mod history;
 mod lite_renderer;
 mod lite_skins;
 mod metrics;
@@ -12,6 +13,7 @@ mod renderer;
 mod settings_proc;
 mod taskbar;
 mod theme;
+mod update_dialog;
 mod updater;
 
 use windows::Win32::Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError};
@@ -42,47 +44,31 @@ fn main() {
     if std::env::args().any(|a| a == "--settings-ui") {
         // Standalone out-of-process Settings & Skins UI: exits cleanly on close so Windows
         // reclaims 100% of Direct2D/DirectWrite/WARP/WinHTTP RAM!
-        settings_proc::run_settings_ui(0);
+        let tab = if std::env::args().any(|a| a == "--history") {
+            5
+        } else if std::env::args().any(|a| a == "--rendering") {
+            4
+        } else {
+            0
+        };
+        settings_proc::run_settings_ui(tab);
+        return;
+    }
+    if std::env::args().any(|a| a == "--preview-update") {
+        update_dialog::show_update_dialog(
+            updater::ReleaseInfo {
+                version: format!("v0.1.{}", 6),
+                exe_url: String::new(),
+                sha_url: None,
+            },
+            true,
+        );
         return;
     }
     if std::env::args().any(|a| a == "--check-update") {
         // Short-lived helper process keeps WinHTTP/TLS/Schannel DLLs out of the main widget RAM!
         if let Ok(Some(info)) = updater::check_latest_release() {
-            let text = format!(
-                "Version {} is available (you have v{}).\n\nDownload, verify SHA-256, and install now?",
-                info.version,
-                updater::CURRENT_VERSION
-            );
-            let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
-            let res = unsafe {
-                MessageBoxW(
-                    None,
-                    PCWSTR(wide.as_ptr()),
-                    w!("TrafficMonitor by webnex labs — Update Available"),
-                    windows::Win32::UI::WindowsAndMessaging::MB_YESNO
-                        | windows::Win32::UI::WindowsAndMessaging::MB_ICONINFORMATION,
-                )
-            };
-            if res == windows::Win32::UI::WindowsAndMessaging::IDYES {
-                let close_msg = unsafe { RegisterWindowMessageW(w!("TrafficMonitorRs.CloseForUpdate")) };
-                if let Ok(existing) = unsafe { FindWindowW(w!("TrafficMonitorRsClass"), None) }
-                    && !existing.is_invalid()
-                    && close_msg != 0
-                {
-                    unsafe {
-                        let _ = PostMessageW(
-                            Some(existing),
-                            close_msg,
-                            windows::Win32::Foundation::WPARAM(0),
-                            windows::Win32::Foundation::LPARAM(0),
-                        );
-                    }
-                    std::thread::sleep(std::time::Duration::from_millis(250));
-                }
-                if let Err(err) = updater::download_and_install(&info) {
-                    show_error(&format!("Update failed:\n\n{err}"));
-                }
-            }
+            update_dialog::show_update_dialog(info, false);
         }
         return;
     }
