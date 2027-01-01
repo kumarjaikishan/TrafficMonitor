@@ -276,7 +276,7 @@ pub fn open_or_focus(
         CreateWindowExW(
             Default::default(),
             GALLERY_CLASS,
-            w!("Traffic Monitor by Jai — Settings & Skins"),
+            w!("TrafficMonitor by webnex labs — Settings & Skins"),
             style,
             100,
             100,

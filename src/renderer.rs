@@ -2636,7 +2636,7 @@ impl Renderer {
 
             // Clean branded header with floating dual-arc logo badge
             self.draw_brand_icon(&brush, 32.0, 29.0, 12.0);
-            self.draw_tabular_text("Traffic Monitor by Jai", &self.ui_title, rect(52.0, 12.0, 310.0, 32.0), &brush, text_hi)?;
+            self.draw_tabular_text("TrafficMonitor by webnex labs", &self.ui_title, rect(52.0, 12.0, 340.0, 32.0), &brush, text_hi)?;
             self.draw_tabular_text("Lightweight Rust monitor", &self.ui_micro, rect(52.0, 30.0, 280.0, 44.0), &brush, text_lo)?;
 
             // Segmented tab track behind the 4 header tabs
@@ -2782,7 +2782,7 @@ impl Renderer {
                     let c1_y = 162.0;
                     draw_panel(&self.dc_target, &brush, pad, c1_y, w, 148.0, 10.0);
                     self.draw_tabular_text("Enable Taskbar Strip", &self.ui_body, rect(pad + 16.0, c1_y + 10.0, pad + 260.0, c1_y + 34.0), &brush, text_hi)?;
-                    self.draw_tabular_text("Docked beside clock, Wi-Fi & chevron", &self.ui_micro, rect(pad + 16.0, c1_y + 32.0, pad + 260.0, c1_y + 50.0), &brush, text_lo)?;
+                    self.draw_tabular_text("Docked alongside the Windows system tray", &self.ui_micro, rect(pad + 16.0, c1_y + 32.0, pad + 280.0, c1_y + 50.0), &brush, text_lo)?;
                     self.draw_h_divider(&brush, pad + 16.0, win_w_dip - pad - 16.0, c1_y + 54.0, p.divider);
                     self.draw_tabular_text("Layout", &self.ui_body, rect(pad + 16.0, c1_y + 64.0, pad + 140.0, c1_y + 96.0), &brush, text_hi)?;
                     self.draw_tabular_text("Metrics in Taskbar", &self.ui_body, rect(pad + 340.0, c1_y + 64.0, pad + 480.0, c1_y + 96.0), &brush, text_hi)?;

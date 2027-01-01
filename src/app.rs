@@ -1,5 +1,5 @@
 use crate::autostart;
-use crate::config::{ColorStyle, Config, DockCorner, SkinKind, ThemeMode, UnitMode};
+use crate::config::{Config, DockCorner};
 use crate::fullscreen::is_fullscreen_on_widget_monitor;
 use crate::gallery::{self, GalleryAction};
 use crate::metrics::{MetricsCollector, format_bytes, format_speed_cfg};
@@ -50,57 +50,13 @@ const IDM_RESET_POS: u32 = 104;
 const IDM_LOCK: u32 = 110;
 const IDM_AUTO_HIDE_FS: u32 = 111;
 
-const IDM_THEME_SYSTEM: u32 = 201;
-const IDM_THEME_DARK: u32 = 202;
-const IDM_THEME_LIGHT: u32 = 203;
-const IDM_THEME_NEU_LIGHT: u32 = 204;
-const IDM_THEME_NEU_DARK: u32 = 205;
-const IDM_THEME_WARM_SAKURA: u32 = 206;
-const IDM_THEME_SOFT_MINT: u32 = 207;
-
-const IDM_SKIN_COMPACT_BAR: u32 = 251;
-const IDM_SKIN_DUAL_ROW: u32 = 252;
-const IDM_SKIN_MINIMAL_NET: u32 = 253;
-const IDM_SKIN_VERTICAL_CARD: u32 = 254;
-const IDM_SKIN_TELEMETRY_GRAPH: u32 = 255;
-const IDM_SKIN_CLASSIC_GRID: u32 = 256;
-const IDM_SKIN_METRO_TILES: u32 = 257;
-const IDM_SKIN_BLUEPRINT_HUD: u32 = 258;
-const IDM_SKIN_FLUENT_BLUE: u32 = 259;
-const IDM_SKIN_RADIAL_GAUGES: u32 = 260;
-
-const IDM_STYLE_SLATE: u32 = 261;
-const IDM_STYLE_MONO: u32 = 262;
-const IDM_STYLE_EMERALD: u32 = 263;
-const IDM_STYLE_AMBER: u32 = 264;
-const IDM_STYLE_OCEAN: u32 = 265;
-const IDM_STYLE_SUNSET: u32 = 266;
-const IDM_BROWSE_SKINS: u32 = 270;
-
-const IDM_UNIT_AUTO: u32 = 211;
-const IDM_UNIT_KB: u32 = 212;
-const IDM_UNIT_MB: u32 = 213;
-
-const IDM_OPACITY_100: u32 = 221;
-const IDM_OPACITY_90: u32 = 222;
-const IDM_OPACITY_80: u32 = 223;
-const IDM_OPACITY_65: u32 = 224;
-
-const IDM_RATE_500: u32 = 231;
-const IDM_RATE_1000: u32 = 232;
-const IDM_RATE_2000: u32 = 233;
-
-const IDM_SHOW_CPU: u32 = 241;
-const IDM_SHOW_RAM: u32 = 242;
+const IDM_OPEN_SETTINGS: u32 = 270;
 
 const IDM_OPEN_TASKMGR: u32 = 301;
 const IDM_AUTOSTART: u32 = 302;
 const IDM_RESET_SESSION: u32 = 303;
 const IDM_TOGGLE_VISIBLE: u32 = 304;
 const IDM_TOGGLE_TASKBAR: u32 = 305;
-const IDM_OPEN_DISPLAY_SETTINGS: u32 = 271;
-const IDM_OPEN_TASKBAR_SETTINGS: u32 = 272;
-const IDM_OPEN_FONT_SETTINGS: u32 = 273;
 const IDM_EXIT: u32 = 399;
 
 const IDM_IFACE_ALL: u32 = 400;
@@ -177,7 +133,7 @@ pub fn run(open_gallery_on_start: bool) -> windows::core::Result<()> {
         CreateWindowExW(
             WS_EX_TOPMOST | WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
             CLASS_NAME,
-            w!("Traffic Monitor by Jai"),
+            w!("TrafficMonitor by webnex labs"),
             WS_POPUP,
             0,
             0,
@@ -194,7 +150,7 @@ pub fn run(open_gallery_on_start: bool) -> windows::core::Result<()> {
         CreateWindowExW(
             WS_EX_TOPMOST | WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
             TASKBAR_CLASS_NAME,
-            w!("Traffic Monitor by Jai — Taskbar"),
+            w!("TrafficMonitor by webnex labs — Taskbar"),
             WS_POPUP,
             0,
             0,
@@ -377,7 +333,7 @@ impl AppState {
         let down = format_speed_cfg(s.down_bps, &self.cfg);
         let up = format_speed_cfg(s.up_bps, &self.cfg);
         format!(
-            "Traffic Monitor by Jai\n↓ {down}  ↑ {up}\nCPU {:.0}%  RAM {:.0}% ({:.1}/{:.1} GB)",
+            "TrafficMonitor by webnex labs\n↓ {down}  ↑ {up}\nCPU {:.0}%  RAM {:.0}% ({:.1}/{:.1} GB)",
             s.cpu_pct, s.ram_pct, s.ram_used_gb, s.ram_total_gb
         )
     }
@@ -488,33 +444,26 @@ impl AppState {
             // Read-only session header
             let s = &self.metrics.snapshot;
             let header = format!(
-                "Traffic Monitor by Jai  ·  ↓ {}  ↑ {}",
+                "TrafficMonitor by webnex labs  ·  ↓ {}  ↑ {}",
                 format_bytes(s.session_rx),
                 format_bytes(s.session_tx)
             );
             append_item(menu, 0, &header, MF_GRAYED);
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR(ptr::null()));
 
-            // Quick window mode toggles (keep one, the other, or BOTH!)
+            // Display window toggles (keep one, the other, or both)
             append_check(
                 menu,
                 IDM_TOGGLE_VISIBLE,
-                "Show Main Floating Window",
+                "Show Main Window",
                 self.cfg.widget_visible,
             );
             append_check(
                 menu,
                 IDM_TOGGLE_TASKBAR,
-                "Show Taskbar Window (near clock/Wi-Fi)",
+                "Show Taskbar Window",
                 self.cfg.show_taskbar_wnd,
             );
-            let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR(ptr::null()));
-
-            // Settings shortcuts (4-tab native Direct2D window)
-            append_item(menu, IDM_BROWSE_SKINS, "Skins & Appearance Gallery…", MF_STRING);
-            append_item(menu, IDM_OPEN_DISPLAY_SETTINGS, "Display & Unit Settings…", MF_STRING);
-            append_item(menu, IDM_OPEN_TASKBAR_SETTINGS, "Taskbar Strip Settings…", MF_STRING);
-            append_item(menu, IDM_OPEN_FONT_SETTINGS, "Font & Typography Settings…", MF_STRING);
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR(ptr::null()));
 
             // Dock Position submenu
@@ -522,13 +471,13 @@ impl AppState {
                 append_check(
                     sub,
                     IDM_DOCK_BOTTOM_RIGHT,
-                    "Bottom Right (above taskbar)",
+                    "Bottom Right",
                     self.cfg.dock == DockCorner::BottomRight,
                 );
                 append_check(
                     sub,
                     IDM_DOCK_BOTTOM_LEFT,
-                    "Bottom Left (above taskbar)",
+                    "Bottom Left",
                     self.cfg.dock == DockCorner::BottomLeft,
                 );
                 append_check(
@@ -548,209 +497,6 @@ impl AppState {
                 "Auto-hide on Fullscreen",
                 self.cfg.auto_hide_fullscreen,
             );
-            let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR(ptr::null()));
-
-            // Skin submenu
-            if let Ok(sub) = CreatePopupMenu() {
-                append_check(
-                    sub,
-                    IDM_SKIN_COMPACT_BAR,
-                    "Compact Bar (Taskbar)",
-                    self.cfg.skin == SkinKind::CompactBar,
-                );
-                append_check(
-                    sub,
-                    IDM_SKIN_MINIMAL_NET,
-                    "Minimal Net Strip",
-                    self.cfg.skin == SkinKind::MinimalNet,
-                );
-                append_check(
-                    sub,
-                    IDM_SKIN_DUAL_ROW,
-                    "Classic Dual-Row",
-                    self.cfg.skin == SkinKind::DualRow,
-                );
-                let _ = AppendMenuW(sub, MF_SEPARATOR, 0, PCWSTR(ptr::null()));
-                append_check(
-                    sub,
-                    IDM_SKIN_METRO_TILES,
-                    "Metro Blocks (Color Tiles)",
-                    self.cfg.skin == SkinKind::MetroTiles,
-                );
-                append_check(
-                    sub,
-                    IDM_SKIN_BLUEPRINT_HUD,
-                    "Blueprint HUD (Chip Icons)",
-                    self.cfg.skin == SkinKind::BlueprintHud,
-                );
-                append_check(
-                    sub,
-                    IDM_SKIN_FLUENT_BLUE,
-                    "Fluent Blue (Gradient)",
-                    self.cfg.skin == SkinKind::FluentBlue,
-                );
-                append_check(
-                    sub,
-                    IDM_SKIN_RADIAL_GAUGES,
-                    "Radial Gauges (Arc Rings)",
-                    self.cfg.skin == SkinKind::RadialGauges,
-                );
-                let _ = AppendMenuW(sub, MF_SEPARATOR, 0, PCWSTR(ptr::null()));
-                append_check(
-                    sub,
-                    IDM_SKIN_TELEMETRY_GRAPH,
-                    "Telemetry Graph (Sparkline)",
-                    self.cfg.skin == SkinKind::TelemetryGraph,
-                );
-                append_check(
-                    sub,
-                    IDM_SKIN_VERTICAL_CARD,
-                    "Vertical Card (Meters)",
-                    self.cfg.skin == SkinKind::VerticalCard,
-                );
-                append_check(
-                    sub,
-                    IDM_SKIN_CLASSIC_GRID,
-                    "Classic Grid (2×2 Panel)",
-                    self.cfg.skin == SkinKind::ClassicGrid,
-                );
-                append_submenu(menu, sub, "Skin");
-            }
-
-            // Color Style submenu
-            if let Ok(sub) = CreatePopupMenu() {
-                append_check(
-                    sub,
-                    IDM_STYLE_SLATE,
-                    "Slate (Blue / Emerald)",
-                    self.cfg.color_style == ColorStyle::Slate,
-                );
-                append_check(
-                    sub,
-                    IDM_STYLE_MONO,
-                    "Monochrome",
-                    self.cfg.color_style == ColorStyle::Monochrome,
-                );
-                append_check(
-                    sub,
-                    IDM_STYLE_EMERALD,
-                    "Emerald",
-                    self.cfg.color_style == ColorStyle::Emerald,
-                );
-                append_check(
-                    sub,
-                    IDM_STYLE_AMBER,
-                    "Amber",
-                    self.cfg.color_style == ColorStyle::Amber,
-                );
-                append_check(
-                    sub,
-                    IDM_STYLE_OCEAN,
-                    "Ocean",
-                    self.cfg.color_style == ColorStyle::Ocean,
-                );
-                append_check(
-                    sub,
-                    IDM_STYLE_SUNSET,
-                    "Sunset",
-                    self.cfg.color_style == ColorStyle::Sunset,
-                );
-                append_submenu(menu, sub, "Color Style");
-            }
-
-            // Theme submenu
-            if let Ok(sub) = CreatePopupMenu() {
-                append_check(
-                    sub,
-                    IDM_THEME_SYSTEM,
-                    "Follow System",
-                    self.cfg.theme == ThemeMode::System,
-                );
-                append_check(
-                    sub,
-                    IDM_THEME_DARK,
-                    "Dark",
-                    self.cfg.theme == ThemeMode::Dark,
-                );
-                append_check(
-                    sub,
-                    IDM_THEME_LIGHT,
-                    "Light",
-                    self.cfg.theme == ThemeMode::Light,
-                );
-                append_check(
-                    sub,
-                    IDM_THEME_NEU_LIGHT,
-                    "Neumorphic Light (Soft UI)",
-                    self.cfg.theme == ThemeMode::NeumorphLight,
-                );
-                append_check(
-                    sub,
-                    IDM_THEME_NEU_DARK,
-                    "Neumorphic Dark (Soft UI)",
-                    self.cfg.theme == ThemeMode::NeumorphDark,
-                );
-                append_check(
-                    sub,
-                    IDM_THEME_WARM_SAKURA,
-                    "Warm Sakura",
-                    self.cfg.theme == ThemeMode::WarmSakura,
-                );
-                append_check(
-                    sub,
-                    IDM_THEME_SOFT_MINT,
-                    "Soft Mint",
-                    self.cfg.theme == ThemeMode::SoftMint,
-                );
-                append_submenu(menu, sub, "Theme");
-            }
-
-            // Units submenu
-            if let Ok(sub) = CreatePopupMenu() {
-                append_check(
-                    sub,
-                    IDM_UNIT_AUTO,
-                    "Auto (B / KB / MB / GB)",
-                    self.cfg.units == UnitMode::Auto,
-                );
-                append_check(
-                    sub,
-                    IDM_UNIT_KB,
-                    "Always KB/s",
-                    self.cfg.units == UnitMode::Kb,
-                );
-                append_check(
-                    sub,
-                    IDM_UNIT_MB,
-                    "Always MB/s",
-                    self.cfg.units == UnitMode::Mb,
-                );
-                append_submenu(menu, sub, "Units");
-            }
-
-            // Opacity submenu
-            if let Ok(sub) = CreatePopupMenu() {
-                append_check(sub, IDM_OPACITY_100, "100%", self.cfg.opacity == 100);
-                append_check(sub, IDM_OPACITY_90, "92% (Default)", self.cfg.opacity == 92);
-                append_check(sub, IDM_OPACITY_80, "80%", self.cfg.opacity == 80);
-                append_check(sub, IDM_OPACITY_65, "65%", self.cfg.opacity == 65);
-                append_submenu(menu, sub, "Opacity");
-            }
-
-            // Refresh Rate submenu
-            if let Ok(sub) = CreatePopupMenu() {
-                append_check(sub, IDM_RATE_500, "0.5 seconds", self.cfg.refresh_ms == 500);
-                append_check(sub, IDM_RATE_1000, "1 second", self.cfg.refresh_ms == 1000);
-                append_check(sub, IDM_RATE_2000, "2 seconds", self.cfg.refresh_ms == 2000);
-                append_submenu(menu, sub, "Refresh Rate");
-            }
-
-            // Display submenu
-            if let Ok(sub) = CreatePopupMenu() {
-                append_check(sub, IDM_SHOW_CPU, "Show CPU", self.cfg.show_cpu);
-                append_check(sub, IDM_SHOW_RAM, "Show RAM", self.cfg.show_ram);
-                append_submenu(menu, sub, "Display");
-            }
 
             // Network Interface submenu
             self.iface_luids.clear();
@@ -777,6 +523,9 @@ impl AppState {
             }
 
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR(ptr::null()));
+            append_item(menu, IDM_OPEN_SETTINGS, "Settings & Skins…", MF_STRING);
+            let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR(ptr::null()));
+
             append_item(menu, IDM_OPEN_TASKMGR, "Open Task Manager", MF_STRING);
             append_check(
                 menu,
@@ -837,35 +586,11 @@ impl AppState {
                     self.apply_visibility();
                 }
             }
-            IDM_BROWSE_SKINS => {
+            IDM_OPEN_SETTINGS => {
                 gallery::open_or_focus(
                     self.cfg.clone(),
                     self.metrics.snapshot.clone(),
                     0,
-                    on_gallery_action,
-                );
-            }
-            IDM_OPEN_DISPLAY_SETTINGS => {
-                gallery::open_or_focus(
-                    self.cfg.clone(),
-                    self.metrics.snapshot.clone(),
-                    1,
-                    on_gallery_action,
-                );
-            }
-            IDM_OPEN_TASKBAR_SETTINGS => {
-                gallery::open_or_focus(
-                    self.cfg.clone(),
-                    self.metrics.snapshot.clone(),
-                    2,
-                    on_gallery_action,
-                );
-            }
-            IDM_OPEN_FONT_SETTINGS => {
-                gallery::open_or_focus(
-                    self.cfg.clone(),
-                    self.metrics.snapshot.clone(),
-                    3,
                     on_gallery_action,
                 );
             }
@@ -874,169 +599,6 @@ impl AppState {
                 self.cfg.save();
                 self.update_taskbar();
                 gallery::sync_state(self.cfg.clone(), self.metrics.snapshot.clone());
-            }
-            IDM_SKIN_COMPACT_BAR => {
-                self.cfg.skin = SkinKind::CompactBar;
-                self.cfg.save();
-                self.update_position_and_render();
-            }
-            IDM_SKIN_DUAL_ROW => {
-                self.cfg.skin = SkinKind::DualRow;
-                self.cfg.save();
-                self.update_position_and_render();
-            }
-            IDM_SKIN_MINIMAL_NET => {
-                self.cfg.skin = SkinKind::MinimalNet;
-                self.cfg.save();
-                self.update_position_and_render();
-            }
-            IDM_SKIN_VERTICAL_CARD => {
-                self.cfg.skin = SkinKind::VerticalCard;
-                self.cfg.save();
-                self.update_position_and_render();
-            }
-            IDM_SKIN_TELEMETRY_GRAPH => {
-                self.cfg.skin = SkinKind::TelemetryGraph;
-                self.cfg.save();
-                self.update_position_and_render();
-            }
-            IDM_SKIN_CLASSIC_GRID => {
-                self.cfg.skin = SkinKind::ClassicGrid;
-                self.cfg.save();
-                self.update_position_and_render();
-            }
-            IDM_SKIN_METRO_TILES => {
-                self.cfg.skin = SkinKind::MetroTiles;
-                self.cfg.save();
-                self.update_position_and_render();
-            }
-            IDM_SKIN_BLUEPRINT_HUD => {
-                self.cfg.skin = SkinKind::BlueprintHud;
-                self.cfg.save();
-                self.update_position_and_render();
-            }
-            IDM_SKIN_FLUENT_BLUE => {
-                self.cfg.skin = SkinKind::FluentBlue;
-                self.cfg.save();
-                self.update_position_and_render();
-            }
-            IDM_SKIN_RADIAL_GAUGES => {
-                self.cfg.skin = SkinKind::RadialGauges;
-                self.cfg.save();
-                self.update_position_and_render();
-            }
-            IDM_STYLE_SLATE => {
-                self.cfg.color_style = ColorStyle::Slate;
-                self.cfg.save();
-                self.render();
-            }
-            IDM_STYLE_MONO => {
-                self.cfg.color_style = ColorStyle::Monochrome;
-                self.cfg.save();
-                self.render();
-            }
-            IDM_STYLE_EMERALD => {
-                self.cfg.color_style = ColorStyle::Emerald;
-                self.cfg.save();
-                self.render();
-            }
-            IDM_STYLE_AMBER => {
-                self.cfg.color_style = ColorStyle::Amber;
-                self.cfg.save();
-                self.render();
-            }
-            IDM_STYLE_OCEAN => {
-                self.cfg.color_style = ColorStyle::Ocean;
-                self.cfg.save();
-                self.render();
-            }
-            IDM_STYLE_SUNSET => {
-                self.cfg.color_style = ColorStyle::Sunset;
-                self.cfg.save();
-                self.render();
-            }
-            IDM_THEME_SYSTEM => {
-                self.cfg.theme = ThemeMode::System;
-                self.cfg.save();
-                self.render();
-            }
-            IDM_THEME_DARK => {
-                self.cfg.theme = ThemeMode::Dark;
-                self.cfg.save();
-                self.render();
-            }
-            IDM_THEME_LIGHT => {
-                self.cfg.theme = ThemeMode::Light;
-                self.cfg.save();
-                self.render();
-            }
-            IDM_THEME_NEU_LIGHT => {
-                self.cfg.theme = ThemeMode::NeumorphLight;
-                self.cfg.save();
-                self.render();
-            }
-            IDM_THEME_NEU_DARK => {
-                self.cfg.theme = ThemeMode::NeumorphDark;
-                self.cfg.save();
-                self.render();
-            }
-            IDM_THEME_WARM_SAKURA => {
-                self.cfg.theme = ThemeMode::WarmSakura;
-                self.cfg.save();
-                self.render();
-            }
-            IDM_THEME_SOFT_MINT => {
-                self.cfg.theme = ThemeMode::SoftMint;
-                self.cfg.save();
-                self.render();
-            }
-            IDM_UNIT_AUTO => {
-                self.cfg.units = UnitMode::Auto;
-                self.cfg.save();
-                self.render();
-            }
-            IDM_UNIT_KB => {
-                self.cfg.units = UnitMode::Kb;
-                self.cfg.save();
-                self.render();
-            }
-            IDM_UNIT_MB => {
-                self.cfg.units = UnitMode::Mb;
-                self.cfg.save();
-                self.render();
-            }
-            IDM_OPACITY_100 => {
-                self.cfg.opacity = 100;
-                self.cfg.save();
-                self.render();
-            }
-            IDM_OPACITY_90 => {
-                self.cfg.opacity = 92;
-                self.cfg.save();
-                self.render();
-            }
-            IDM_OPACITY_80 => {
-                self.cfg.opacity = 80;
-                self.cfg.save();
-                self.render();
-            }
-            IDM_OPACITY_65 => {
-                self.cfg.opacity = 65;
-                self.cfg.save();
-                self.render();
-            }
-            IDM_RATE_500 => self.set_refresh_rate(500),
-            IDM_RATE_1000 => self.set_refresh_rate(1000),
-            IDM_RATE_2000 => self.set_refresh_rate(2000),
-            IDM_SHOW_CPU => {
-                self.cfg.show_cpu = !self.cfg.show_cpu;
-                self.cfg.save();
-                self.update_position_and_render();
-            }
-            IDM_SHOW_RAM => {
-                self.cfg.show_ram = !self.cfg.show_ram;
-                self.cfg.save();
-                self.update_position_and_render();
             }
             IDM_IFACE_ALL => {
                 self.cfg.selected_interface_luid = None;

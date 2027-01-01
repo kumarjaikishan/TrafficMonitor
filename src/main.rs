@@ -27,7 +27,7 @@ fn show_error(msg: &str) {
         let _ = MessageBoxW(
             None,
             PCWSTR(wide.as_ptr()),
-            w!("Traffic Monitor by Jai — Startup Error"),
+            w!("TrafficMonitor by webnex labs — Startup Error"),
             MB_OK | MB_ICONERROR,
         );
     }

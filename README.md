@@ -1,16 +1,16 @@
 <div align="center">
 
-<img src="screenshots/app_icon.png" alt="Traffic Monitor by Jai" width="88" height="88" />
+<img src="screenshots/app_icon.png" alt="TrafficMonitor by webnex labs" width="88" height="88" />
 
-# Traffic Monitor by Jai
+# TrafficMonitor by webnex labs
 
 **Ultra-lightweight, privacy-first Windows network speed, CPU, and RAM monitor written from scratch in pure Rust.**
 
-Native Win32 + Direct2D/DirectWrite · **541 KB** single portable `.exe` · **Zero telemetry** · **No .NET / No WebView / No kernel drivers**
+Native Win32 + Direct2D/DirectWrite · **538 KB** single portable `.exe` · **Zero telemetry** · **No .NET / No WebView / No kernel drivers**
 
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011%20(x64)-0078D6?style=flat-square)](release/TrafficMonitor.exe)
 [![Language](https://img.shields.io/badge/Built%20with-Rust%20%2B%20Win32%20%2F%20Direct2D-DEA584?style=flat-square)](Cargo.toml)
-[![Binary Size](https://img.shields.io/badge/Binary-541%20KB%20Portable-10B981?style=flat-square)](release/TrafficMonitor.exe)
+[![Binary Size](https://img.shields.io/badge/Binary-538%20KB%20Portable-10B981?style=flat-square)](release/TrafficMonitor.exe)
 [![Privacy](https://img.shields.io/badge/Telemetry-Zero%20Data%20Collection-2563EB?style=flat-square)](#privacy--security)
 [![License](https://img.shields.io/badge/License-MIT-64748B?style=flat-square)](LICENSE)
 
@@ -20,11 +20,11 @@ Native Win32 + Direct2D/DirectWrite · **541 KB** single portable `.exe` · **Ze
 
 ## Download & Run (Portable — No Installer)
 
-Anyone can run **Traffic Monitor by Jai** immediately with zero installation or admin rights:
+Anyone can run **TrafficMonitor by webnex labs** immediately with zero installation or admin rights:
 
-1. Download **[`release/TrafficMonitor.exe`](https://github.com/kumarjaikishan/TrafficMonitor/raw/main/release/TrafficMonitor.exe)** (541 KB standalone executable — no DLLs required), or grab the latest build from **[GitHub Releases](https://github.com/kumarjaikishan/TrafficMonitor/releases)**.
-2. Double-click `TrafficMonitor.exe` — the floating widget and tray icon appear right away.
-3. Right-click the widget, taskbar strip, or tray icon to open **Skins & Appearance Gallery**, **Display & Unit Settings**, or **Font & Typography Settings**.
+1. Download **[`release/TrafficMonitor.exe`](https://github.com/kumarjaikishan/TrafficMonitor/raw/main/release/TrafficMonitor.exe)** (538 KB standalone executable — no DLLs required), or grab the latest build from **[GitHub Releases](https://github.com/kumarjaikishan/TrafficMonitor/releases)**.
+2. Double-click `TrafficMonitor.exe` — the **Floating Main Window** opens immediately above the taskbar (with the system tray icon).
+3. Right-click the widget, taskbar strip, or tray icon and click **`Settings & Skins…`** to configure all skins, themes, taskbar strip, units, decimals, and fonts.
 
 > **Verify integrity (optional):**
 > ```powershell
@@ -32,7 +32,7 @@ Anyone can run **Traffic Monitor by Jai** immediately with zero installation or 
 > ```
 > Compare against [`release/SHA256SUMS.txt`](release/SHA256SUMS.txt):
 > ```
-> 9D77295E0A025584C40BB4838D4B9C7F3B284ADD79503D9F38A2419DB5B7EB0B  TrafficMonitor.exe
+> 9B8F07007C2B1D1F0373EEB56C58814FB9A99AECBCB3BACC3D69B088D33CDE0B  TrafficMonitor.exe
 > ```
 
 > **Tip:** Launch directly into the Settings & Skins window anytime with:
@@ -140,7 +140,7 @@ Every skin is drawn procedurally in pure Rust using Direct2D/DirectWrite — zer
 
 | Action | Result |
 | --- | --- |
-| **Right-click** floating bar, taskbar strip, or tray icon | Open full menu (window toggles, Settings tabs, skins, themes, adapters, exit) |
+| **Right-click** floating bar, taskbar strip, or tray icon | Open clean menu (`Show Main Window`, `Show Taskbar Window`, `Position`, `Lock Position`, `Auto-hide on Fullscreen`, `Network Adapter`, **`Settings & Skins…`**, `Open Task Manager`, `Launch at Startup`, `Reset Session Totals`, `Exit`) |
 | **Left-drag** floating bar *(when unlocked)* | Move anywhere with magnetic snap to screen edges |
 | **Double-click** floating bar or taskbar strip | Open Windows Task Manager |
 | **Left-click** tray icon | Reveal and bring the floating widget to front |
@@ -151,9 +151,9 @@ Every skin is drawn procedurally in pure Rust using Direct2D/DirectWrite — zer
 
 ## Efficiency Comparison
 
-| Metric | Traffic Monitor by Jai (Rust) | Classic C++/MFC Standard |
+| Metric | TrafficMonitor by webnex labs (Rust) | Classic C++/MFC Standard |
 | --- | --- | --- |
-| Executable size | **541 KB** (single `.exe`) | ~1.6 MB + `.NET` DLLs |
+| Executable size | **538 KB** (single `.exe`) | ~1.6 MB + `.NET` DLLs |
 | Runtime dependencies | **None** | `.NET Framework` (for hardware sensors) |
 | Idle private RAM | **~6 MB** (widget only) | ~5–15 MB Lite / higher with `.NET` |
 | Idle CPU | **< 0.1%** | < 1% |
