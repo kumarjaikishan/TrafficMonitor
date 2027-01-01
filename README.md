@@ -70,14 +70,14 @@ Pure Win32 GDI with anti-aliased SDF rounded pills, crisp vector arrows (or `DN 
 ![GDI Lite Widget](screenshots/gdi_widget.png)
 
 ### Floating Taskbar-Companion Bar (`Direct2D` Mode)
-Optional Direct2D/DirectWrite mode unlocks all **15 built-in procedural skins** with tabular numerals (`tnum`), soft shadows, frosted glass, live graphs, and floral illustrations:
+Optional Direct2D/DirectWrite rendering mode for the same **15 built-in procedural skins** with tabular numerals (`tnum`), soft shadows, frosted glass, live graphs, and floral illustrations:
 
 ![Floating Bar](screenshots/floating_bar.png)
 
-### Skins & Appearance Gallery — Neumorphic Light (`Soft Light`)
-All **15 built-in procedural Direct2D skins** (including **Neumorphic**, **Claymorphic**, and **Glassmorphic** in both Light & Dark!) previewed live with real system metrics, 7 surface themes, and 6 accent colors:
+### Skins & Appearance Gallery (15 Live Skins — Real System Metrics)
+All **15 built-in procedural skins** (including **Neumorphic**, **Claymorphic**, and **Glassmorphic** in both Light & Dark!) previewed live with real download/upload, CPU, and RAM values, 7 surface themes, and 6 accent colors — running natively on pure `GDI (Lite)` with zero auto-switch to `Direct2D`:
 
-![Skins Gallery — Neumorphic Light](screenshots/skins_soft_light.png)
+![Skins Gallery — Live Previews](screenshots/skins_soft_light.png)
 
 ### Skins & Appearance Gallery — Neumorphic Dark (`Soft Dark`)
 
@@ -113,9 +113,9 @@ Lightweight native **WinHTTP + BCrypt SHA-256** updater — checks GitHub Releas
 
 ---
 
-## Built-in Skins (15 Procedural Direct2D Layouts)
+## Built-in Skins (15 Procedural Layouts — Pure GDI + Optional Direct2D)
 
-Every skin is drawn procedurally in pure Rust using Direct2D/DirectWrite — zero external image packs, razor-sharp at any DPI (`100%`–`200%`). Standard flat skins (**Compact Bar**, **Minimal Net**, **Classic Dual-Row**, **Radial Gauges**, **Telemetry Graph**) always stay crisp & flat even when `Soft Light` / `Soft Dark` is selected as the Settings surface theme.
+Every skin is drawn procedurally in pure Rust — zero external `.bmp` packs, razor-sharp at any DPI (`100%`–`200%`). All **15 skins** run natively on pure **`GDI (Lite)`** using cached static background DIB layers (`~1.45–1.66 MB` Task Manager RAM), and you can optionally switch to **`Direct2D`** anytime in **Display & Units**. Standard flat skins (**Compact Bar**, **Minimal Net**, **Classic Dual-Row**, **Radial Gauges**, **Telemetry Graph**) always stay crisp & flat even when `Soft Light` / `Soft Dark` is selected as the Settings surface theme.
 
 | Skin | Style | Description |
 | --- | --- | --- |
@@ -153,7 +153,6 @@ Every skin is drawn procedurally in pure Rust using Direct2D/DirectWrite — zer
 - **Live typography customization** — Font family picker (enumerates installed Windows fonts), size stepper (`8.5`–`18.0 pt`), weights (`Regular` / `Medium` / `SemiBold` / `Bold`), and `Italic`
 - **Smart desktop integration** — Per-Monitor DPI v2 aware, magnetic work-area edge snapping, position lock, fullscreen auto-hide (multi-monitor safe), single-instance wake, and automatic tray recovery on `explorer.exe` restart (`TaskbarCreated`)
 - **Per-adapter monitoring** — Monitor all active physical adapters or pick a specific network adapter from the right-click menu
-- **On-demand Settings UI** — Settings & Skins window is destroyed when closed, keeping idle footprint around **~6 MB private RAM**
 - **Launch at startup** — Optional `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` toggle (no admin required)
 
 ---
@@ -183,7 +182,7 @@ Every skin is drawn procedurally in pure Rust using Direct2D/DirectWrite — zer
 | Auto-updater / network calls | **None (100% offline)** | Optional out-of-proc GitHub check | Optional | Optional |
 | UI / Skins | Compact & Dual-Row, 5 themes, Taskbar Strip, `DN/UP`, tray menu | All **15** skins natively on pure GDI + out-of-proc Settings UI | All **15** skins on Direct2D | GDI / MFC + BMP skins |
 
-> **Note:** On Windows, `Task Manager` / `WorkingSet64` also counts shared OS DLL pages (`d2d1.dll`, `dwrite.dll`, font caches) mapped by Windows across processes; private committed memory for the running widget alone is ~6 MB.
+> **Note:** On Windows, `WorkingSet64` includes shared OS DLL pages mapped across processes. Measured Task Manager `Memory` (`WorkingSetPrivate`) is **~1.21 MB** on `UltraLite`, **~1.45–1.66 MB** on `Standard` (`GDI` default, all 15 skins), and **~6.3 MB** in optional `Direct2D` mode.
 
 ---
 
@@ -197,7 +196,7 @@ cd TrafficMonitor
 cargo build --release
 ```
 
-Output binary: `target\release\TrafficMonitor.exe`
+Output binaries: `target\release\TrafficMonitor.exe` and `target\release\TrafficMonitor-UltraLite.exe`
 
 > **MinGW (`x86_64-pc-windows-gnu`) note:** If your Windows username contains spaces and WinLibs GCC fails with `cannot find default-manifest.o`, install the Windows 10/11 SDK for MSVC (`cargo build --release --target x86_64-pc-windows-msvc`) or pass a GCC `-specs` override excluding `default-manifest.o`.
 
