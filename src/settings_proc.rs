@@ -256,6 +256,10 @@ fn on_action(action: GalleryAction) {
                     open_shell("https://github.com/kumarjaikishan/TrafficMonitor/releases");
                     return;
                 }
+                GalleryAction::OpenWebnex => {
+                    open_shell("https://webnex.battlefiesta.in");
+                    return;
+                }
                 GalleryAction::OpenConfigFolder => {
                     if let Some(path) = Config::config_path()
                         && let Some(dir) = path.parent()

@@ -3424,7 +3424,7 @@ impl Renderer {
                     self.draw_brand_icon(&brush, x0 + 34.0, 100.0, 14.5);
                     self.draw_tabular_text("TrafficMonitor by webnex labs", &self.ui_title, rect(x0 + 60.0, 82.0, right - 88.0, 102.0), &brush, text_hi)?;
                     self.draw_tabular_text(
-                        "Lightweight native Rust network, CPU, and RAM monitor for Windows",
+                        "Lightweight network, CPU, and RAM monitor for Windows",
                         &self.ui_micro,
                         rect(x0 + 60.0, 102.0, right - 88.0, 118.0),
                         &brush,
@@ -3467,7 +3467,7 @@ impl Renderer {
                         ),
                         (
                             "How do I reset my settings?",
-                            "Click Open Config Folder above and delete config.json to restore defaults.",
+                            "Click Config Folder above and delete config.json to restore defaults.",
                         ),
                     ];
                     for (idx, (q, a)) in faqs.iter().enumerate() {
@@ -3480,7 +3480,7 @@ impl Renderer {
                     }
 
                     self.draw_tabular_text(
-                        "MIT License  ·  TrafficMonitor by webnex labs  ·  No data collection",
+                        "Like TrafficMonitor? A star on GitHub helps others find it  ·  webnex.battlefiesta.in  ·  MIT License",
                         &self.ui_micro,
                         rect(x0 + 4.0, 548.0, right - 4.0, 570.0),
                         &brush,

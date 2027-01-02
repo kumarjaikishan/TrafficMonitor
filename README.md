@@ -4,10 +4,13 @@
 
 # TrafficMonitor by webnex labs
 
-**A lightweight, privacy-first Windows network speed, CPU, and RAM monitor.**
+**Ultra-lightweight, privacy-first Windows network speed, CPU, and RAM monitor.**
 
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011-0078D6?style=flat-square)](release/TrafficMonitor.exe)
+[![Website](https://img.shields.io/badge/webnex%20labs-webnex.battlefiesta.in-2563EB?style=flat-square)](https://webnex.battlefiesta.in)
 [![License](https://img.shields.io/badge/License-MIT-64748B?style=flat-square)](LICENSE)
+
+If you find TrafficMonitor helpful, consider giving it a **★ Star on GitHub** — it really helps!
 
 </div>
 
@@ -22,7 +25,7 @@ Portable single-file downloads — no installer and no administrator rights requ
 | **Standard** (`TrafficMonitor.exe`) | **[Download](https://github.com/kumarjaikishan/TrafficMonitor/raw/main/release/TrafficMonitor.exe)** | **837 KB** | Full Settings, 15 skins, Taskbar Strip, Traffic History, and updates |
 | **UltraLite** (`TrafficMonitor-UltraLite.exe`) | **[Download](https://github.com/kumarjaikishan/TrafficMonitor/raw/main/release/TrafficMonitor-UltraLite.exe)** | **509 KB** | Minimal offline desktop & taskbar monitor |
 
-All releases are also available on **[GitHub Releases](https://github.com/kumarjaikishan/TrafficMonitor/releases)**.
+All versioned releases are available on **[GitHub Releases](https://github.com/kumarjaikishan/TrafficMonitor/releases)**.
 
 Checksums are provided in [`release/SHA256SUMS.txt`](release/SHA256SUMS.txt).
 
@@ -30,21 +33,22 @@ Checksums are provided in [`release/SHA256SUMS.txt`](release/SHA256SUMS.txt).
 
 ## Features
 
+- **Ultra-lightweight** — Runs quietly in the background with minimal memory and CPU usage.
 - **Floating Widget & Taskbar Strip** — Keep both, only the floating window, or only the taskbar strip next to the system tray.
 - **15 Built-in Skins** — Clean flat bars, Neumorphic, Claymorphic, Glassmorphic, botanical/floral themes, gauges, and live graph.
 - **7 Themes & 6 Accents** — System, Dark, Light, Soft Light, Soft Dark, Warm Sakura, and Soft Mint.
 - **Traffic History** — Daily, weekly, monthly, and yearly download/upload totals with List View, Calendar Heatmap View, Linear/Log scale, and CSV export.
-- **Flexible Formatting** — `Auto / KB / MB`, Bytes or Bits, `0–3` decimal places, `↓ / ↑` arrows or `DN / UP` text labels, and independent CPU/RAM toggles.
-- **Typography & Rendering** — Pick font family, size, weight, italic, and switch between `GDI (Lite)` and `Direct2D` anytime.
-- **Smart Behavior** — Fullscreen auto-hide, edge snapping, position lock, adapter picker, DPI scaling, and optional launch at startup.
-- **Optional Updates** — Check for new releases on startup and prompt before downloading or installing.
+- **Independent Customization** — Separate `↓ / ↑` vs. `DN / UP` labels, `Swap ↑ / ↓` order, and CPU/RAM toggles for Main Window and Taskbar Strip.
+- **Flexible Formatting & Typography** — `Auto / KB / MB`, Bytes or Bits, `0–3` decimal places, custom font family, size, weight, and italic.
+- **Smart Behavior** — Fullscreen auto-hide, edge snapping, position lock, adapter picker, instant launch at startup, and saved preferences across restarts.
+- **Optional Updates** — Check for new releases automatically and prompt before downloading or installing.
 
 ---
 
 ## Privacy & Security
 
-- **No data collection** — zero analytics, ads, or tracking.
-- **No admin rights** — read-only standard Windows monitoring.
+- **Zero data collection** — no analytics, ads, or tracking.
+- **No admin rights** — standard read-only Windows monitoring.
 - **Local storage** — settings and history stay on your PC.
 - **Optional update check** — only checks GitHub Releases if enabled in **Settings → Updates**.
 
@@ -52,14 +56,8 @@ Checksums are provided in [`release/SHA256SUMS.txt`](release/SHA256SUMS.txt).
 
 ## Screenshots
 
-### Floating Widget & Skins
-![Skins Gallery — Light](screenshots/skins_soft_light.png)
-
-![Skins Gallery — Dark](screenshots/skins_soft_dark.png)
-
-![Skins Gallery — Warm Sakura](screenshots/skins_warm_sakura.png)
-
-![Skins Gallery — Soft Mint](screenshots/skins_soft_mint.png)
+### Skins & Themes (15 Skins · 7 Themes · 6 Accents)
+![Skins & Themes Gallery](screenshots/skins_soft_light.png)
 
 ### Taskbar Strip Settings
 ![Taskbar Strip Settings](screenshots/settings_taskbar.png)
@@ -109,18 +107,10 @@ Checksums are provided in [`release/SHA256SUMS.txt`](release/SHA256SUMS.txt).
 
 ---
 
-## Build from Source
+## Support
 
-Requires Rust (stable) on Windows 10/11:
+Made by **[webnex labs](https://webnex.battlefiesta.in)** · Website: [https://webnex.battlefiesta.in](https://webnex.battlefiesta.in)
 
-```powershell
-git clone https://github.com/kumarjaikishan/TrafficMonitor.git
-cd TrafficMonitor
-cargo build --release
-```
-
----
-
-## License
+If this app saves you time, please give it a **[★ Star on GitHub](https://github.com/kumarjaikishan/TrafficMonitor)** — it helps others discover the project!
 
 Licensed under the [MIT License](LICENSE).

@@ -82,6 +82,7 @@ pub enum GalleryAction {
     OpenGitHub,
     OpenReleases,
     OpenConfigFolder,
+    OpenWebnex,
     SetHistoryView(HistoryView),
     SetHistoryGroup(HistoryGroup),
     SetHistoryScale(HistoryScale),
@@ -243,6 +244,19 @@ fn build_buttons(
             GalleryAction::SwitchTab(i),
         );
     }
+
+    // Subtle Star on GitHub link pinned just above THEME in the sidebar
+    push(
+        &mut out,
+        12.0,
+        331.0,
+        SIDEBAR_W_DIP - 24.0,
+        22.0,
+        "★ Star on GitHub",
+        false,
+        UiBtnKind::Segment,
+        GalleryAction::OpenGitHub,
+    );
 
     // Bottom-pinned Appearance Theme selector inside the left sidebar (2-col grid)
     let col_w = (SIDEBAR_W_DIP - 24.0 - 6.0) * 0.5;
@@ -503,18 +517,18 @@ fn build_buttons(
                 &mut out,
                 x0 + 16.0,
                 140.0,
-                122.0,
+                144.0,
                 28.0,
-                "GitHub Repo",
+                "★ Star on GitHub",
                 false,
                 UiBtnKind::Primary,
                 GalleryAction::OpenGitHub,
             );
             push(
                 &mut out,
-                x0 + 148.0,
+                x0 + 170.0,
                 140.0,
-                104.0,
+                96.0,
                 28.0,
                 "Releases",
                 false,
@@ -523,14 +537,25 @@ fn build_buttons(
             );
             push(
                 &mut out,
-                x0 + 262.0,
+                x0 + 276.0,
                 140.0,
-                148.0,
+                118.0,
                 28.0,
-                "Open Config Folder",
+                "Config Folder",
                 false,
                 UiBtnKind::Segment,
                 GalleryAction::OpenConfigFolder,
+            );
+            push(
+                &mut out,
+                x0 + 404.0,
+                140.0,
+                130.0,
+                28.0,
+                "webnex labs ↗",
+                false,
+                UiBtnKind::Segment,
+                GalleryAction::OpenWebnex,
             );
         }
     }
