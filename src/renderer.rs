@@ -335,14 +335,18 @@ pub fn net_col_width(cfg: &Config) -> f32 {
     ((NET_COL_W_DIP + dec_extra + short_extra) * size_scale).max(40.0).ceil()
 }
 
-pub fn net_pair(s: &Snapshot, cfg: &Config, p: &Palette) -> ((String, bool, D2D1_COLOR_F), (String, bool, D2D1_COLOR_F)) {
+pub fn net_pair_mode(s: &Snapshot, cfg: &Config, p: &Palette, swap: bool) -> ((String, bool, D2D1_COLOR_F), (String, bool, D2D1_COLOR_F)) {
     let down = (format_speed_cfg(s.down_bps, cfg), true, p.down_accent);
     let up = (format_speed_cfg(s.up_bps, cfg), false, p.up_accent);
-    if cfg.swap_up_down {
+    if swap {
         (up, down)
     } else {
         (down, up)
     }
+}
+
+pub fn net_pair(s: &Snapshot, cfg: &Config, p: &Palette) -> ((String, bool, D2D1_COLOR_F), (String, bool, D2D1_COLOR_F)) {
+    net_pair_mode(s, cfg, p, cfg.swap_up_down)
 }
 
 impl Renderer {
@@ -674,7 +678,7 @@ impl Renderer {
         } else { -16.0 };
         let short_extra = if cfg.show_unit && cfg.short_unit { -14.0 } else { 0.0 };
         let net_w = ((NET_COL_W_DIP + dec_extra + short_extra) * sz_scale).max(38.0).ceil();
-        let ((s1, d1, c1), (s2, d2, c2)) = net_pair(snapshot, cfg, &p);
+        let ((s1, d1, c1), (s2, d2, c2)) = net_pair_mode(snapshot, cfg, &p, cfg.taskbar_swap_up_down);
 
         unsafe {
             let pill = D2D1_ROUNDED_RECT {
@@ -2905,7 +2909,7 @@ impl Renderer {
                     self.draw_tabular_text("Show Unit Label", &self.ui_body, rect(x0 + 16.0, c2_y + 100.0, x0 + 220.0, c2_y + 130.0), &brush, text_hi)?;
                     self.draw_tabular_text("Short Unit (K/M/G)", &self.ui_body, rect(x0 + 320.0, c2_y + 100.0, right - 66.0, c2_y + 130.0), &brush, text_hi)?;
                     self.draw_tabular_text("Space Before Unit", &self.ui_body, rect(x0 + 16.0, c2_y + 134.0, x0 + 220.0, c2_y + 164.0), &brush, text_hi)?;
-                    self.draw_tabular_text("Swap ↑ / ↓ Order", &self.ui_body, rect(x0 + 320.0, c2_y + 134.0, right - 66.0, c2_y + 164.0), &brush, text_hi)?;
+                    self.draw_tabular_text("Swap ↑ / ↓ (Main)", &self.ui_body, rect(x0 + 320.0, c2_y + 134.0, right - 66.0, c2_y + 164.0), &brush, text_hi)?;
                     self.draw_h_divider(&brush, x0 + 16.0, right - 16.0, c2_y + 172.0, p.divider);
                     self.draw_tabular_text("Speed Labels (Main)", &self.ui_body, rect(x0 + 16.0, c2_y + 180.0, x0 + 132.0, c2_y + 212.0), &brush, text_hi)?;
 
@@ -2962,6 +2966,7 @@ impl Renderer {
                     self.draw_tabular_text(&format!("{:.1} pt", cfg.taskbar_font_size), &self.ui_title, rect(x0 + 174.0, c2_y + 158.0, x0 + 244.0, c2_y + 186.0), &brush, text_hi)?;
                     self.draw_h_divider(&brush, x0 + 16.0, right - 16.0, c2_y + 192.0, p.divider);
                     self.draw_tabular_text("Speed Labels", &self.ui_body, rect(x0 + 16.0, c2_y + 196.0, x0 + 126.0, c2_y + 228.0), &brush, text_hi)?;
+                    self.draw_tabular_text("Swap ↑ / ↓ Order", &self.ui_body, rect(x0 + 402.0, c2_y + 196.0, right - 66.0, c2_y + 228.0), &brush, text_hi)?;
                 }
                 3 => {
                     // Typography Tab
@@ -4291,6 +4296,7 @@ fn compute_tb_key(
     h.write_u64(cfg.taskbar_show_cpu as u64);
     h.write_u64(cfg.taskbar_show_ram as u64);
     h.write_u64(cfg.taskbar_use_text_labels as u64);
+    h.write_u64(cfg.taskbar_swap_up_down as u64);
     h.write_u64((cfg.taskbar_font_size * 10.0).round() as i32 as u64);
     hash_common_cfg(&mut h, cfg);
     h.write_str(&format_speed_cfg(s.down_bps, cfg));

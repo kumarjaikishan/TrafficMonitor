@@ -62,6 +62,7 @@ pub enum GalleryAction {
     ToggleShortUnit,
     ToggleSpaceUnit,
     ToggleSwapUpDown,
+    ToggleTaskbarSwapUpDown,
     SetUseTextLabels(bool),
     SetTaskbarUseTextLabels(bool),
     ToggleCpu,
@@ -352,6 +353,7 @@ fn build_buttons(
             push(&mut out, x0 + 250.0, c2_y + 160.0, 34.0, 24.0, "+", false, UiBtnKind::Stepper, GalleryAction::StepTaskbarFontSize(0.5));
             push(&mut out, x0 + 132.0, c2_y + 200.0, 114.0, 24.0, "↓ / ↑  Arrows", !cfg.taskbar_use_text_labels, UiBtnKind::Segment, GalleryAction::SetTaskbarUseTextLabels(false));
             push(&mut out, x0 + 254.0, c2_y + 200.0, 114.0, 24.0, "DN / UP  Text", cfg.taskbar_use_text_labels, UiBtnKind::Segment, GalleryAction::SetTaskbarUseTextLabels(true));
+            push(&mut out, right - 58.0, c2_y + 201.0, 42.0, 22.0, "", cfg.taskbar_swap_up_down, UiBtnKind::Switch, GalleryAction::ToggleTaskbarSwapUpDown);
         }
         3 => {
             // Typography Tab

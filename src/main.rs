@@ -57,7 +57,8 @@ fn main() {
     if std::env::args().any(|a| a == "--preview-update") {
         update_dialog::show_update_dialog(
             updater::ReleaseInfo {
-                version: format!("v0.1.{}", 6),
+                version: format!("v0.1.{}", 9),
+                exe_name: "TrafficMonitor-v0.1.9.exe".to_string(),
                 exe_url: String::new(),
                 sha_url: None,
             },

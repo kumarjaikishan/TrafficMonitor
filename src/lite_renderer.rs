@@ -471,7 +471,7 @@ impl LiteRenderer {
         push(cfg.taskbar_color_mode as u64); push(cfg.taskbar_show_border as u64);
         push(cfg.taskbar_show_meters as u64); push(cfg.taskbar_show_cpu as u64);
         push(cfg.taskbar_show_ram as u64); push((cfg.taskbar_font_size * 10.0).round() as i32 as u64);
-        push(cfg.color_style as u64); push(cfg.swap_up_down as u64); push(cfg.taskbar_use_text_labels as u64);
+        push(cfg.color_style as u64); push(cfg.taskbar_swap_up_down as u64); push(cfg.taskbar_use_text_labels as u64);
         push(cfg.font_weight as u64); push(cfg.font_italic as u64);
         if cfg.taskbar_show_cpu { push(cpu_r as u64); }
         if cfg.taskbar_show_ram { push(ram_r as u64); }
@@ -544,7 +544,7 @@ impl LiteRenderer {
         } else { -16.0 };
         let short_extra = if cfg.show_unit && cfg.short_unit { -14.0 } else { 0.0 };
         let net_w = ((60.0 + dec_extra + short_extra) * sz_scale).max(38.0).ceil();
-        let ((s1, d1, c1), (s2, d2, c2)) = if cfg.swap_up_down {
+        let ((s1, d1, c1), (s2, d2, c2)) = if cfg.taskbar_swap_up_down {
             ((up_str, false, up_c), (down_str, true, down_c))
         } else {
             ((down_str, true, down_c), (up_str, false, up_c))

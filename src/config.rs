@@ -305,6 +305,9 @@ pub struct Config {
     /// Independent arrow vs `DN` / `UP` label setting for the Taskbar Strip.
     #[serde(default)]
     pub taskbar_use_text_labels: bool,
+    /// Independent `↓ / ↑` (or `DN / UP`) order swap for the Taskbar Strip.
+    #[serde(default)]
+    pub taskbar_swap_up_down: bool,
     pub font_family: String,
     pub font_size: f32,
     pub font_weight: FontWeightKind,
@@ -353,6 +356,7 @@ impl Default for Config {
             swap_up_down: false,
             use_text_labels: false,
             taskbar_use_text_labels: false,
+            taskbar_swap_up_down: false,
             font_family: "Segoe UI Variable Text".to_string(),
             font_size: 11.5,
             font_weight: FontWeightKind::SemiBold,

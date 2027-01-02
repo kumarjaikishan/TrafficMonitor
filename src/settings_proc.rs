@@ -205,6 +205,7 @@ fn on_action(action: GalleryAction) {
                 GalleryAction::ToggleShortUnit => h.cfg.short_unit = !h.cfg.short_unit,
                 GalleryAction::ToggleSpaceUnit => h.cfg.space_before_unit = !h.cfg.space_before_unit,
                 GalleryAction::ToggleSwapUpDown => h.cfg.swap_up_down = !h.cfg.swap_up_down,
+                GalleryAction::ToggleTaskbarSwapUpDown => h.cfg.taskbar_swap_up_down = !h.cfg.taskbar_swap_up_down,
                 GalleryAction::SetUseTextLabels(v) => h.cfg.use_text_labels = v,
                 GalleryAction::SetTaskbarUseTextLabels(v) => h.cfg.taskbar_use_text_labels = v,
                 GalleryAction::ToggleCpu => h.cfg.show_cpu = !h.cfg.show_cpu,

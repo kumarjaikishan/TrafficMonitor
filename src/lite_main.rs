@@ -69,6 +69,7 @@ const IDM_TB_SINGLE: u32 = 17;
 const IDM_TB_CPU: u32 = 18;
 const IDM_TB_RAM: u32 = 19;
 const IDM_TB_TEXT_LABELS: u32 = 74;
+const IDM_TB_SWAP_UD: u32 = 75;
 const IDM_TB_BG_NONE: u32 = 70;
 const IDM_TB_BG_HOVER: u32 = 71;
 const IDM_TB_BG_FROSTED: u32 = 72;
@@ -430,6 +431,7 @@ impl LiteState {
                 add_check(sub, IDM_TB_CPU, "Show CPU", self.cfg.taskbar_show_cpu);
                 add_check(sub, IDM_TB_RAM, "Show RAM", self.cfg.taskbar_show_ram);
                 add_check(sub, IDM_TB_TEXT_LABELS, "Use DN / UP Labels", self.cfg.taskbar_use_text_labels);
+                add_check(sub, IDM_TB_SWAP_UD, "Swap ↑ / ↓ Order", self.cfg.taskbar_swap_up_down);
                 let _ = AppendMenuW(sub, MF_SEPARATOR, 0, PCWSTR(ptr::null()));
                 add_check(sub, IDM_TB_BG_NONE, "Background: None", self.cfg.taskbar_bg_mode == TaskbarBgMode::None);
                 add_check(sub, IDM_TB_BG_HOVER, "Background: Hover Only", self.cfg.taskbar_bg_mode == TaskbarBgMode::Hover);
@@ -519,6 +521,7 @@ impl LiteState {
             IDM_TB_CPU => self.cfg.taskbar_show_cpu = !self.cfg.taskbar_show_cpu,
             IDM_TB_RAM => self.cfg.taskbar_show_ram = !self.cfg.taskbar_show_ram,
             IDM_TB_TEXT_LABELS => self.cfg.taskbar_use_text_labels = !self.cfg.taskbar_use_text_labels,
+            IDM_TB_SWAP_UD => self.cfg.taskbar_swap_up_down = !self.cfg.taskbar_swap_up_down,
             IDM_TB_BG_NONE => self.cfg.taskbar_bg_mode = TaskbarBgMode::None,
             IDM_TB_BG_HOVER => self.cfg.taskbar_bg_mode = TaskbarBgMode::Hover,
             IDM_TB_BG_FROSTED => self.cfg.taskbar_bg_mode = TaskbarBgMode::Frosted,
