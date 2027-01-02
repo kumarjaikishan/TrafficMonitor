@@ -44,6 +44,8 @@ const TIMER_TICK_ID: usize = 1;
 const WM_TRAYICON: u32 = WM_APP + 1;
 const TRAY_ICON_ID: u32 = 1;
 const WM_MOUSELEAVE_CODE: u32 = 0x02A3;
+const WM_QUERYENDSESSION_CODE: u32 = 0x0011;
+const WM_ENDSESSION_CODE: u32 = 0x0016;
 
 // Menu command IDs
 const IDM_DOCK_BOTTOM_RIGHT: u32 = 101;
@@ -104,10 +106,25 @@ static SHOW_WIDGET_MSG: AtomicU32 = AtomicU32::new(0);
 static OPEN_GALLERY_MSG: AtomicU32 = AtomicU32::new(0);
 static CLOSE_FOR_UPDATE_MSG: AtomicU32 = AtomicU32::new(0);
 static CONFIG_CHANGED_MSG: AtomicU32 = AtomicU32::new(0);
+static DAEMON_CONFIG_CHANGED_MSG: AtomicU32 = AtomicU32::new(0);
 static FLUSH_HISTORY_MSG: AtomicU32 = AtomicU32::new(0);
 
 thread_local! {
     static APP: RefCell<Option<AppState>> = const { RefCell::new(None) };
+}
+
+fn notify_settings_ui() {
+    let msg_id = DAEMON_CONFIG_CHANGED_MSG.load(Ordering::Relaxed);
+    if msg_id == 0 {
+        return;
+    }
+    if let Ok(h) = unsafe { windows::Win32::UI::WindowsAndMessaging::FindWindowW(w!("TrafficMonitorRsGalleryClass"), None) }
+        && !h.is_invalid()
+    {
+        unsafe {
+            let _ = PostMessageW(Some(h), msg_id, WPARAM(0), LPARAM(0));
+        }
+    }
 }
 
 fn spawn_settings_ui() {
@@ -166,6 +183,7 @@ pub fn run(open_gallery_on_start: bool) -> windows::core::Result<()> {
     OPEN_GALLERY_MSG.store(unsafe { RegisterWindowMessageW(w!("TrafficMonitorRs.OpenGallery")) }, Ordering::Relaxed);
     CLOSE_FOR_UPDATE_MSG.store(unsafe { RegisterWindowMessageW(w!("TrafficMonitorRs.CloseForUpdate")) }, Ordering::Relaxed);
     CONFIG_CHANGED_MSG.store(unsafe { RegisterWindowMessageW(w!("TrafficMonitorRs.ConfigChanged")) }, Ordering::Relaxed);
+    DAEMON_CONFIG_CHANGED_MSG.store(unsafe { RegisterWindowMessageW(w!("TrafficMonitorRs.DaemonConfigChanged")) }, Ordering::Relaxed);
     FLUSH_HISTORY_MSG.store(unsafe { RegisterWindowMessageW(w!("TrafficMonitorRs.FlushHistory")) }, Ordering::Relaxed);
 
     let hwnd = unsafe {
@@ -210,14 +228,22 @@ pub fn run(open_gallery_on_start: bool) -> windows::core::Result<()> {
     let (d2d_renderer, gdi_renderer, tray_icon) = match cfg.render_mode {
         RenderMode::Gdi => (
             None,
-            Some(LiteRenderer::new(dpi)),
+            if cfg.widget_visible { Some(LiteRenderer::new(dpi)) } else { None },
             create_lite_tray_icon(system_dark),
         ),
-        RenderMode::Direct2d => (
-            Renderer::new(dpi).ok(),
-            None,
-            create_tray_icon(system_dark).ok(),
-        ),
+        RenderMode::Direct2d => {
+            unsafe {
+                let _ = windows::Win32::System::Com::CoInitializeEx(
+                    None,
+                    windows::Win32::System::Com::COINIT_APARTMENTTHREADED,
+                );
+            }
+            (
+                if cfg.widget_visible { Renderer::new(dpi).ok() } else { None },
+                None,
+                create_tray_icon(system_dark).ok(),
+            )
+        }
     };
 
     let (pos_x, pos_y) = compute_position(hwnd, &cfg, dpi);
@@ -317,6 +343,17 @@ pub fn run(open_gallery_on_start: bool) -> windows::core::Result<()> {
 
 impl AppState {
     fn sync_backend(&mut self) {
+        if !self.cfg.widget_visible {
+            // Drop main-widget renderer when only the Taskbar Strip / Tray icon is active.
+            self.d2d_renderer = None;
+            self.gdi_renderer = None;
+            if self.cfg.render_mode == RenderMode::Gdi {
+                self.d2d_tb_renderer = None;
+            } else {
+                self.gdi_tb_renderer = None;
+            }
+            return;
+        }
         match self.cfg.render_mode {
             RenderMode::Gdi => {
                 // Drop Direct2D renderers immediately when switching to GDI.
@@ -542,7 +579,9 @@ impl AppState {
         let (px, py) = compute_position(self.hwnd, &self.cfg, self.dpi);
         self.pos_x = px;
         self.pos_y = py;
-        self.render();
+        if self.cfg.widget_visible && !self.hidden_by_fullscreen {
+            self.render();
+        }
     }
 
     fn apply_visibility(&mut self) {
@@ -567,7 +606,9 @@ impl AppState {
     fn reveal_widget(&mut self) {
         self.cfg.widget_visible = true;
         self.hidden_by_fullscreen = false;
+        self.sync_backend();
         self.cfg.save();
+        notify_settings_ui();
         self.update_position_and_render();
         self.apply_visibility();
     }
@@ -675,28 +716,36 @@ impl AppState {
             IDM_DOCK_BOTTOM_RIGHT | IDM_RESET_POS => {
                 self.cfg.dock = DockCorner::BottomRight;
                 self.cfg.save();
+                notify_settings_ui();
                 self.update_position_and_render();
             }
             IDM_DOCK_BOTTOM_LEFT => {
                 self.cfg.dock = DockCorner::BottomLeft;
                 self.cfg.save();
+                notify_settings_ui();
                 self.update_position_and_render();
             }
             IDM_DOCK_TOP_RIGHT => {
                 self.cfg.dock = DockCorner::TopRight;
                 self.cfg.save();
+                notify_settings_ui();
                 self.update_position_and_render();
             }
             IDM_LOCK => {
                 self.cfg.locked = !self.cfg.locked;
                 self.cfg.save();
+                notify_settings_ui();
             }
             IDM_AUTO_HIDE_FS => {
                 self.cfg.auto_hide_fullscreen = !self.cfg.auto_hide_fullscreen;
                 self.cfg.save();
+                notify_settings_ui();
                 if !self.cfg.auto_hide_fullscreen {
                     self.hidden_by_fullscreen = false;
                     self.apply_visibility();
+                    if self.cfg.widget_visible {
+                        self.render();
+                    }
                 }
             }
             IDM_OPEN_SETTINGS => spawn_settings_ui(),
@@ -704,35 +753,47 @@ impl AppState {
             IDM_TOGGLE_TASKBAR => {
                 self.cfg.show_taskbar_wnd = !self.cfg.show_taskbar_wnd;
                 self.cfg.save();
+                notify_settings_ui();
                 self.update_taskbar();
             }
             IDM_IFACE_ALL => {
                 self.cfg.selected_interface_luid = None;
                 self.cfg.save();
+                notify_settings_ui();
                 self.metrics.sample(None);
-                self.render();
+                if self.cfg.widget_visible && !self.hidden_by_fullscreen {
+                    self.render();
+                }
+                self.update_taskbar();
             }
             id if (IDM_IFACE_BASE..IDM_IFACE_BASE + 24).contains(&id) => {
                 let idx = (id - IDM_IFACE_BASE) as usize;
                 if let Some(&luid) = self.iface_luids.get(idx) {
                     self.cfg.selected_interface_luid = Some(luid);
                     self.cfg.save();
+                    notify_settings_ui();
                     self.metrics.sample(Some(luid));
-                    self.render();
+                    if self.cfg.widget_visible && !self.hidden_by_fullscreen {
+                        self.render();
+                    }
+                    self.update_taskbar();
                 }
             }
             IDM_OPEN_TASKMGR => open_task_manager(),
             IDM_AUTOSTART => {
                 let _ = autostart::set_enabled(!autostart::is_enabled());
+                notify_settings_ui();
             }
             IDM_RESET_SESSION => self.metrics.reset_session(),
             IDM_TOGGLE_VISIBLE => {
                 self.cfg.widget_visible = !self.cfg.widget_visible;
-                self.cfg.save();
                 self.hidden_by_fullscreen = false;
+                self.sync_backend();
+                self.cfg.save();
+                notify_settings_ui();
                 self.apply_visibility();
                 if self.cfg.widget_visible {
-                    self.render();
+                    self.update_position_and_render();
                 }
             }
             IDM_EXIT => unsafe { PostQuitMessage(0) },
@@ -1001,11 +1062,12 @@ extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM
                 {
                     st.update_tray_icon(true);
                     st.invalidate_render_caches();
-                    st.render();
-                    st.update_taskbar();
                     if st.cfg.dock != DockCorner::Custom {
                         st.update_position_and_render();
+                    } else if st.cfg.widget_visible && !st.hidden_by_fullscreen {
+                        st.render();
                     }
+                    st.update_taskbar();
                 }
             });
             LRESULT(0)
@@ -1034,6 +1096,7 @@ extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM
                         r.set_dpi(st.dpi);
                     }
                     st.update_position_and_render();
+                    st.update_taskbar();
                 }
             });
             LRESULT(0)
@@ -1122,6 +1185,7 @@ extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM
                     st.cfg.custom_x = st.pos_x;
                     st.cfg.custom_y = st.pos_y;
                     st.cfg.save();
+                    notify_settings_ui();
                 }
             });
             LRESULT(0)
@@ -1162,6 +1226,19 @@ extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM
                 }
                 WM_LBUTTONDBLCLK => open_task_manager(),
                 _ => {}
+            }
+            LRESULT(0)
+        }
+        WM_QUERYENDSESSION_CODE => LRESULT(1),
+        WM_ENDSESSION_CODE => {
+            if wparam.0 != 0 {
+                APP.with(|cell| {
+                    if let Ok(mut guard) = cell.try_borrow_mut()
+                        && let Some(st) = guard.as_mut()
+                    {
+                        st.history.flush();
+                    }
+                });
             }
             LRESULT(0)
         }

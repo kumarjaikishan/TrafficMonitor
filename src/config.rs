@@ -400,7 +400,8 @@ impl Config {
         let Ok(raw) = fs::read_to_string(&path) else {
             return Self::default();
         };
-        let mut cfg: Self = serde_json::from_str(&raw).unwrap_or_default();
+        let clean = raw.trim_start_matches('\u{FEFF}');
+        let mut cfg: Self = serde_json::from_str(clean).unwrap_or_default();
         cfg.sanitize();
         cfg
     }
@@ -418,10 +419,16 @@ impl Config {
         let Ok(json) = serde_json::to_string_pretty(self) else {
             return;
         };
-        let tmp = path.with_extension("json.tmp");
-        if fs::write(&tmp, json).is_ok() {
-            let _ = fs::rename(&tmp, &path);
+        let tmp = path.with_extension(format!("json.{}.tmp", std::process::id()));
+        if let Ok(mut file) = fs::File::create(&tmp) {
+            use std::io::Write;
+            if file.write_all(json.as_bytes()).is_ok() && file.sync_all().is_ok() {
+                drop(file);
+                let _ = fs::rename(&tmp, &path);
+                return;
+            }
         }
+        let _ = fs::remove_file(&tmp);
     }
 
     fn sanitize(&mut self) {

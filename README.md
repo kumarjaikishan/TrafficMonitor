@@ -19,7 +19,7 @@ Portable single-file downloads — no installer and no administrator rights requ
 
 | Edition | Download | Size | Best For |
 | --- | --- | ---: | --- |
-| **Standard** (`TrafficMonitor.exe`) | **[Download](https://github.com/kumarjaikishan/TrafficMonitor/raw/main/release/TrafficMonitor.exe)** | **834 KB** | Full Settings, 15 skins, Taskbar Strip, Traffic History, and updates |
+| **Standard** (`TrafficMonitor.exe`) | **[Download](https://github.com/kumarjaikishan/TrafficMonitor/raw/main/release/TrafficMonitor.exe)** | **837 KB** | Full Settings, 15 skins, Taskbar Strip, Traffic History, and updates |
 | **UltraLite** (`TrafficMonitor-UltraLite.exe`) | **[Download](https://github.com/kumarjaikishan/TrafficMonitor/raw/main/release/TrafficMonitor-UltraLite.exe)** | **509 KB** | Minimal offline desktop & taskbar monitor |
 
 All releases are also available on **[GitHub Releases](https://github.com/kumarjaikishan/TrafficMonitor/releases)**.

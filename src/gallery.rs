@@ -91,6 +91,7 @@ pub enum GalleryAction {
     HistoryNextMonth,
     ExportHistoryCsv,
     ClearHistoryClick,
+    ReloadConfigFromDisk,
 }
 
 pub const HIST_ROWS_PER_PAGE: usize = 8;
@@ -183,6 +184,7 @@ struct GalleryState {
 thread_local! {
     static GALLERY: RefCell<Option<GalleryState>> = const { RefCell::new(None) };
     static REGISTERED: RefCell<bool> = const { RefCell::new(false) };
+    static DAEMON_CFG_MSG: RefCell<u32> = const { RefCell::new(0) };
 }
 
 fn build_buttons(
@@ -571,6 +573,8 @@ pub fn open_or_focus(
     };
     let already = REGISTERED.with(|r| *r.borrow());
     if !already {
+        let msg_id = unsafe { RegisterWindowMessageW(w!("TrafficMonitorRs.DaemonConfigChanged")) };
+        DAEMON_CFG_MSG.with(|m| *m.borrow_mut() = msg_id);
         let cursor = unsafe { LoadCursorW(None, IDC_ARROW).ok() }.unwrap_or_default();
         let wc = WNDCLASSEXW {
             cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
@@ -842,6 +846,14 @@ extern "system" fn gallery_wnd_proc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
+    let daemon_cfg_msg = DAEMON_CFG_MSG.with(|m| *m.borrow());
+    if daemon_cfg_msg != 0 && msg == daemon_cfg_msg {
+        let cb = GALLERY.with(|c| c.try_borrow().ok().and_then(|g| g.as_ref().map(|s| s.on_action)));
+        if let Some(cb) = cb {
+            cb(GalleryAction::ReloadConfigFromDisk);
+        }
+        return LRESULT(0);
+    }
     match msg {
         WM_PAINT => {
             let mut ps = PAINTSTRUCT::default();

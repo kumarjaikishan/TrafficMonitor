@@ -1087,8 +1087,11 @@ fn compute_skin_key(pos_x: i32, pos_y: i32, cfg: &Config, down_s: &str, up_s: &s
     push((cfg.font_size * 10.0).round() as i32 as u64);
     push(cpu_r as u64); push(ram_r as u64);
     if matches!(cfg.skin, SkinKind::BlueprintHud | SkinKind::RadialGauges | SkinKind::VerticalCard | SkinKind::ClassicGrid) {
-        push(snap.session_rx);
-        push(snap.session_tx);
+        let rx_s = format_bytes(snap.session_rx);
+        let tx_s = format_bytes(snap.session_tx);
+        for b in rx_s.bytes().chain(std::iter::once(0xFC)).chain(tx_s.bytes()).chain(std::iter::once(0xFB)).chain(snap.active_adapter.bytes()) {
+            push(b as u64);
+        }
     }
     for b in down_s.bytes().chain(std::iter::once(0xFE)).chain(up_s.bytes()).chain(std::iter::once(0xFD)).chain(cfg.font_family.bytes()) {
         push(b as u64);

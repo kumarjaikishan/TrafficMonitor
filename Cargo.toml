@@ -1,6 +1,6 @@
 [package]
 name = "traffic-monitor"
-version = "0.1.9"
+version = "0.1.10"
 edition = "2024"
 description = "TrafficMonitor by webnex labs — lightweight native Windows network, CPU, and RAM monitor"
 

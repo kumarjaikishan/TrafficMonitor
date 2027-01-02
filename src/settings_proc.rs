@@ -144,7 +144,11 @@ fn poll_background_and_tick() {
         if let Ok(mut g) = c.try_borrow_mut()
             && let Some(h) = g.as_mut()
         {
-            h.metrics.sample(h.cfg.selected_interface_luid);
+            // Only poll live OS metrics on tabs that actually display live previews (Display, Taskbar, Typography).
+            let t = gallery::active_tab();
+            if t == 1 || t == 2 || t == 3 {
+                h.metrics.sample(h.cfg.selected_interface_luid);
+            }
             let mut status_changed = false;
             if let Some(next) = upd {
                 h.update_status = next;
@@ -163,9 +167,7 @@ fn poll_background_and_tick() {
                     );
                 }
             }
-            // Keep Skins (tab 0) static and skip History (tab 5) disk churn on timer ticks.
-            let t = gallery::active_tab();
-            if (t != 0 && t != 5) || status_changed {
+            if t == 1 || t == 2 || t == 3 || status_changed {
                 gallery::sync_state(h.cfg.clone(), h.metrics.snapshot.clone(), h.update_status.clone());
             }
         }
@@ -213,6 +215,7 @@ fn on_action(action: GalleryAction) {
                 GalleryAction::ToggleLock => h.cfg.locked = !h.cfg.locked,
                 GalleryAction::ToggleAutoHideFs => h.cfg.auto_hide_fullscreen = !h.cfg.auto_hide_fullscreen,
                 GalleryAction::ToggleAutostart => {
+                    save_and_notify = false;
                     let _ = autostart::set_enabled(!autostart::is_enabled());
                 }
                 GalleryAction::SetRefreshMs(ms) => h.cfg.refresh_ms = ms,
@@ -282,6 +285,10 @@ fn on_action(action: GalleryAction) {
                     gallery::flush_daemon_history(true);
                     gallery::reload_history_view(Some("Traffic history cleared.".to_string()));
                     return;
+                }
+                GalleryAction::ReloadConfigFromDisk => {
+                    save_and_notify = false;
+                    h.cfg = Config::load();
                 }
             }
             let _ = RenderMode::Gdi;

@@ -365,7 +365,9 @@ impl LiteState {
         self.pos_x = x;
         self.pos_y = y;
         self.renderer.invalidate();
-        self.render();
+        if self.cfg.widget_visible && !self.hidden_fs {
+            self.render();
+        }
     }
 
     fn apply_visibility(&mut self) {
@@ -764,9 +766,12 @@ extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM
                     st.update_tray(true);
                     st.renderer.invalidate();
                     if let Some(r) = st.tb_renderer.as_mut() { r.invalidate(); }
-                    st.render();
+                    if st.cfg.dock != DockCorner::Custom {
+                        st.reposition_and_render();
+                    } else if st.cfg.widget_visible && !st.hidden_fs {
+                        st.render();
+                    }
                     st.update_taskbar();
-                    if st.cfg.dock != DockCorner::Custom { st.reposition_and_render(); }
                 }
             });
             LRESULT(0)
