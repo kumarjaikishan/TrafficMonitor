@@ -300,8 +300,11 @@ pub struct Config {
     pub short_unit: bool,
     pub space_before_unit: bool,
     pub swap_up_down: bool,
-    /// `false` = crisp vector arrows (`↓` / `↑`), `true` = short text labels (`DN` / `UP`).
+    /// `false` = crisp vector arrows (`↓` / `↑`), `true` = short text labels (`DN` / `UP`) for Main Window.
     pub use_text_labels: bool,
+    /// Independent arrow vs `DN` / `UP` label setting for the Taskbar Strip.
+    #[serde(default)]
+    pub taskbar_use_text_labels: bool,
     pub font_family: String,
     pub font_size: f32,
     pub font_weight: FontWeightKind,
@@ -349,6 +352,7 @@ impl Default for Config {
             space_before_unit: true,
             swap_up_down: false,
             use_text_labels: false,
+            taskbar_use_text_labels: false,
             font_family: "Segoe UI Variable Text".to_string(),
             font_size: 11.5,
             font_weight: FontWeightKind::SemiBold,

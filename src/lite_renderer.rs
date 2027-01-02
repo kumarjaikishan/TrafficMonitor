@@ -382,7 +382,7 @@ impl LiteRenderer {
         } else { -16.0 };
         let short_extra = if cfg.show_unit && cfg.short_unit { -14.0 } else { 0.0 };
         let net_w = ((60.0 + dec_extra + short_extra) * sz_scale).max(38.0).ceil();
-        let ind_w = if cfg.use_text_labels { 22.0 } else { 10.0 };
+        let ind_w = if cfg.taskbar_use_text_labels { 22.0 } else { 10.0 };
         match cfg.taskbar_layout {
             TaskbarLayout::DualRow => {
                 let mut w = 8.0 + ind_w + net_w + 8.0;
@@ -471,7 +471,7 @@ impl LiteRenderer {
         push(cfg.taskbar_color_mode as u64); push(cfg.taskbar_show_border as u64);
         push(cfg.taskbar_show_meters as u64); push(cfg.taskbar_show_cpu as u64);
         push(cfg.taskbar_show_ram as u64); push((cfg.taskbar_font_size * 10.0).round() as i32 as u64);
-        push(cfg.color_style as u64); push(cfg.swap_up_down as u64); push(cfg.use_text_labels as u64);
+        push(cfg.color_style as u64); push(cfg.swap_up_down as u64); push(cfg.taskbar_use_text_labels as u64);
         push(cfg.font_weight as u64); push(cfg.font_italic as u64);
         if cfg.taskbar_show_cpu { push(cpu_r as u64); }
         if cfg.taskbar_show_ram { push(ram_r as u64); }
@@ -550,13 +550,13 @@ impl LiteRenderer {
             ((down_str, true, down_c), (up_str, false, up_c))
         };
 
-        let ind_w = if cfg.use_text_labels { 22.0 } else { 10.0 };
+        let ind_w = if cfg.taskbar_use_text_labels { 22.0 } else { 10.0 };
         let mut items: Vec<(String, i32, i32, i32, i32, Rgb, bool, bool)> = Vec::with_capacity(8);
         match cfg.taskbar_layout {
             TaskbarLayout::DualRow => {
                 let row_h = (lh - 4.0) * 0.5;
                 let x0 = 8.0_f32;
-                if cfg.use_text_labels {
+                if cfg.taskbar_use_text_labels {
                     items.push((if d1 { "DN" } else { "UP" }.to_string(), (x0 * s) as i32, (2.0 * s) as i32, ((x0 + ind_w) * s) as i32, ((2.0 + row_h) * s) as i32, c1, false, true));
                     items.push((if d2 { "DN" } else { "UP" }.to_string(), (x0 * s) as i32, ((2.0 + row_h) * s) as i32, ((x0 + ind_w) * s) as i32, ((2.0 + row_h * 2.0) * s) as i32, c2, false, true));
                 } else {
@@ -592,7 +592,7 @@ impl LiteRenderer {
             TaskbarLayout::SingleRow => {
                 let mut x = 8.0_f32;
                 let cy = lh * 0.5;
-                if cfg.use_text_labels {
+                if cfg.taskbar_use_text_labels {
                     items.push((if d1 { "DN" } else { "UP" }.to_string(), (x * s) as i32, 0, ((x + ind_w) * s) as i32, ph, c1, false, true));
                 } else {
                     draw_arrow(dib.pixels_mut(), pw, ph, (x + 4.0) * s, cy * s, d1, c1, s);
@@ -600,7 +600,7 @@ impl LiteRenderer {
                 x += ind_w;
                 items.push((s1, (x * s) as i32, 0, ((x + net_w) * s) as i32, ph, fg, true, false));
                 x += net_w + 10.0;
-                if cfg.use_text_labels {
+                if cfg.taskbar_use_text_labels {
                     items.push((if d2 { "DN" } else { "UP" }.to_string(), (x * s) as i32, 0, ((x + ind_w) * s) as i32, ph, c2, false, true));
                 } else {
                     draw_arrow(dib.pixels_mut(), pw, ph, (x + 4.0) * s, cy * s, d2, c2, s);
@@ -642,6 +642,13 @@ impl LiteRenderer {
                 }
             }
             let _ = SelectObject(mask.hdc, prev);
+            // Guarantee every pixel has alpha >= 1 (visually invisible 0x01000000) so the entire
+            // taskbar strip catches hover, right-click, and double-click even with Background: None.
+            for px in dib.pixels_mut() {
+                if (*px >> 24) == 0 {
+                    *px = 0x0100_0000;
+                }
+            }
             let pt_dst = POINT { x: pos_x, y: pos_y };
             let sz = SIZE { cx: pw, cy: ph };
             let pt_src = POINT { x: 0, y: 0 };

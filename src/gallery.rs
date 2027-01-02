@@ -63,6 +63,7 @@ pub enum GalleryAction {
     ToggleSpaceUnit,
     ToggleSwapUpDown,
     SetUseTextLabels(bool),
+    SetTaskbarUseTextLabels(bool),
     ToggleCpu,
     ToggleRam,
     ToggleLock,
@@ -347,8 +348,10 @@ fn build_buttons(
             for (i, (lbl, gap)) in [("Compact (3px)", 3), ("Normal (8px)", 8), ("Wide (16px)", 16)].iter().enumerate() {
                 push(&mut out, x0 + 132.0 + i as f32 * 119.0, c2_y + 122.0, 111.0, 24.0, lbl, cfg.taskbar_gap_px == *gap, UiBtnKind::Segment, GalleryAction::SetTaskbarGap(*gap));
             }
-            push(&mut out, x0 + 132.0, c2_y + 162.0, 34.0, 26.0, "−", false, UiBtnKind::Stepper, GalleryAction::StepTaskbarFontSize(-0.5));
-            push(&mut out, x0 + 250.0, c2_y + 162.0, 34.0, 26.0, "+", false, UiBtnKind::Stepper, GalleryAction::StepTaskbarFontSize(0.5));
+            push(&mut out, x0 + 132.0, c2_y + 160.0, 34.0, 24.0, "−", false, UiBtnKind::Stepper, GalleryAction::StepTaskbarFontSize(-0.5));
+            push(&mut out, x0 + 250.0, c2_y + 160.0, 34.0, 24.0, "+", false, UiBtnKind::Stepper, GalleryAction::StepTaskbarFontSize(0.5));
+            push(&mut out, x0 + 132.0, c2_y + 200.0, 114.0, 24.0, "↓ / ↑  Arrows", !cfg.taskbar_use_text_labels, UiBtnKind::Segment, GalleryAction::SetTaskbarUseTextLabels(false));
+            push(&mut out, x0 + 254.0, c2_y + 200.0, 114.0, 24.0, "DN / UP  Text", cfg.taskbar_use_text_labels, UiBtnKind::Segment, GalleryAction::SetTaskbarUseTextLabels(true));
         }
         3 => {
             // Typography Tab

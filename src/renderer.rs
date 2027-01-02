@@ -579,7 +579,7 @@ impl Renderer {
         } else { -16.0 };
         let short_extra = if cfg.show_unit && cfg.short_unit { -14.0 } else { 0.0 };
         let net_w = ((NET_COL_W_DIP + dec_extra + short_extra) * sz_scale).max(38.0).ceil();
-        let ind_w = dir_width(cfg);
+        let ind_w = tb_dir_width(cfg);
         match cfg.taskbar_layout {
             TaskbarLayout::DualRow => {
                 let mut w = 8.0 + ind_w + net_w + 8.0;
@@ -708,14 +708,14 @@ impl Renderer {
                 self.dc_target.DrawRoundedRectangle(&pill, brush, 1.0, None);
             }
 
-            let ind_w = dir_width(cfg);
+            let ind_w = tb_dir_width(cfg);
             match cfg.taskbar_layout {
                 TaskbarLayout::DualRow => {
                     let row_h = (log_h - 4.0) * 0.5;
                     let x0 = ox + 8.0;
-                    self.draw_dir_mark(brush, x0, oy + 2.0, oy + 2.0 + row_h, d1, c1, cfg, &tb_lbl_fmt)?;
+                    self.draw_dir_mark_mode(brush, x0, oy + 2.0, oy + 2.0 + row_h, d1, c1, cfg.taskbar_use_text_labels, &tb_lbl_fmt)?;
                     self.draw_tabular_text(&s1, &tb_val_fmt, rect(x0 + ind_w, oy + 2.0, x0 + ind_w + net_w, oy + 2.0 + row_h), brush, fg)?;
-                    self.draw_dir_mark(brush, x0, oy + 2.0 + row_h, oy + 2.0 + row_h * 2.0, d2, c2, cfg, &tb_lbl_fmt)?;
+                    self.draw_dir_mark_mode(brush, x0, oy + 2.0 + row_h, oy + 2.0 + row_h * 2.0, d2, c2, cfg.taskbar_use_text_labels, &tb_lbl_fmt)?;
                     self.draw_tabular_text(&s2, &tb_val_fmt, rect(x0 + ind_w, oy + 2.0 + row_h, x0 + ind_w + net_w, oy + 2.0 + row_h * 2.0), brush, fg)?;
 
                     if cfg.taskbar_show_cpu || cfg.taskbar_show_ram {
@@ -749,11 +749,11 @@ impl Renderer {
                 }
                 TaskbarLayout::SingleRow => {
                     let mut x = ox + 8.0;
-                    self.draw_dir_mark(brush, x, oy, oy + log_h, d1, c1, cfg, &tb_lbl_fmt)?;
+                    self.draw_dir_mark_mode(brush, x, oy, oy + log_h, d1, c1, cfg.taskbar_use_text_labels, &tb_lbl_fmt)?;
                     x += ind_w;
                     self.draw_tabular_text(&s1, &tb_val_fmt, rect(x, oy, x + net_w, oy + log_h), brush, fg)?;
                     x += net_w + 10.0;
-                    self.draw_dir_mark(brush, x, oy, oy + log_h, d2, c2, cfg, &tb_lbl_fmt)?;
+                    self.draw_dir_mark_mode(brush, x, oy, oy + log_h, d2, c2, cfg.taskbar_use_text_labels, &tb_lbl_fmt)?;
                     x += ind_w;
                     self.draw_tabular_text(&s2, &tb_val_fmt, rect(x, oy, x + net_w, oy + log_h), brush, fg)?;
                     x += net_w;
@@ -810,7 +810,9 @@ impl Renderer {
         unsafe {
             self.dc_target.BindDC(dib_hdc, &bind_rect)?;
             self.dc_target.BeginDraw();
-            self.dc_target.Clear(Some(&D2D1_COLOR_F { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }));
+            // Clear with alpha = 1/255 (~0.0045) so the full strip receives hover & right-click
+            // even when Background: None (completely invisible visually).
+            self.dc_target.Clear(Some(&D2D1_COLOR_F { r: 0.0, g: 0.0, b: 0.0, a: 0.005 }));
             self.draw_taskbar_body(&brush, 0.0, 0.0, log_w, log_h, cfg, snapshot, hovered, dark_taskbar)?;
             let end_res = self.dc_target.EndDraw(None, None);
             if end_res.is_err() {
@@ -2905,7 +2907,7 @@ impl Renderer {
                     self.draw_tabular_text("Space Before Unit", &self.ui_body, rect(x0 + 16.0, c2_y + 134.0, x0 + 220.0, c2_y + 164.0), &brush, text_hi)?;
                     self.draw_tabular_text("Swap ↑ / ↓ Order", &self.ui_body, rect(x0 + 320.0, c2_y + 134.0, right - 66.0, c2_y + 164.0), &brush, text_hi)?;
                     self.draw_h_divider(&brush, x0 + 16.0, right - 16.0, c2_y + 172.0, p.divider);
-                    self.draw_tabular_text("Speed Labels", &self.ui_body, rect(x0 + 16.0, c2_y + 180.0, x0 + 130.0, c2_y + 212.0), &brush, text_hi)?;
+                    self.draw_tabular_text("Speed Labels (Main)", &self.ui_body, rect(x0 + 16.0, c2_y + 180.0, x0 + 132.0, c2_y + 212.0), &brush, text_hi)?;
 
                     let c3_y = 422.0;
                     draw_panel(&self.dc_target, &brush, x0, c3_y, w, 156.0, 9.0);
@@ -2948,7 +2950,7 @@ impl Renderer {
                     self.draw_tabular_text("Mini CPU / RAM Meters", &self.ui_body, rect(x0 + 320.0, c1_y + 110.0, right - 66.0, c1_y + 140.0), &brush, text_hi)?;
 
                     let c2_y = 334.0;
-                    draw_panel(&self.dc_target, &brush, x0, c2_y, w, 200.0, 9.0);
+                    draw_panel(&self.dc_target, &brush, x0, c2_y, w, 234.0, 9.0);
                     self.draw_tabular_text("Background", &self.ui_body, rect(x0 + 16.0, c2_y + 12.0, x0 + 126.0, c2_y + 44.0), &brush, text_hi)?;
                     self.draw_tabular_text("None = 100% transparent, no box behind speeds", &self.ui_micro, rect(x0 + 16.0, c2_y + 40.0, x0 + 380.0, c2_y + 56.0), &brush, text_lo)?;
                     self.draw_h_divider(&brush, x0 + 16.0, right - 16.0, c2_y + 62.0, p.divider);
@@ -2956,8 +2958,10 @@ impl Renderer {
                     self.draw_h_divider(&brush, x0 + 16.0, right - 16.0, c2_y + 110.0, p.divider);
                     self.draw_tabular_text("Gap From Tray", &self.ui_body, rect(x0 + 16.0, c2_y + 118.0, x0 + 126.0, c2_y + 148.0), &brush, text_hi)?;
                     self.draw_h_divider(&brush, x0 + 16.0, right - 16.0, c2_y + 154.0, p.divider);
-                    self.draw_tabular_text("Taskbar Font Size", &self.ui_body, rect(x0 + 16.0, c2_y + 160.0, x0 + 126.0, c2_y + 190.0), &brush, text_hi)?;
-                    self.draw_tabular_text(&format!("{:.1} pt", cfg.taskbar_font_size), &self.ui_title, rect(x0 + 174.0, c2_y + 160.0, x0 + 244.0, c2_y + 190.0), &brush, text_hi)?;
+                    self.draw_tabular_text("Taskbar Font Size", &self.ui_body, rect(x0 + 16.0, c2_y + 158.0, x0 + 126.0, c2_y + 186.0), &brush, text_hi)?;
+                    self.draw_tabular_text(&format!("{:.1} pt", cfg.taskbar_font_size), &self.ui_title, rect(x0 + 174.0, c2_y + 158.0, x0 + 244.0, c2_y + 186.0), &brush, text_hi)?;
+                    self.draw_h_divider(&brush, x0 + 16.0, right - 16.0, c2_y + 192.0, p.divider);
+                    self.draw_tabular_text("Speed Labels", &self.ui_body, rect(x0 + 16.0, c2_y + 196.0, x0 + 126.0, c2_y + 228.0), &brush, text_hi)?;
                 }
                 3 => {
                     // Typography Tab
@@ -4057,7 +4061,21 @@ impl Renderer {
         cfg: &Config,
         fmt: &IDWriteTextFormat,
     ) -> Result<()> {
-        if cfg.use_text_labels {
+        unsafe { self.draw_dir_mark_mode(brush, x, y0, y1, down, color, cfg.use_text_labels, fmt) }
+    }
+
+    unsafe fn draw_dir_mark_mode(
+        &self,
+        brush: &ID2D1SolidColorBrush,
+        x: f32,
+        y0: f32,
+        y1: f32,
+        down: bool,
+        color: D2D1_COLOR_F,
+        use_text: bool,
+        fmt: &IDWriteTextFormat,
+    ) -> Result<()> {
+        if use_text {
             let lbl = if down { "DN" } else { "UP" };
             unsafe { self.draw_tabular_text(lbl, fmt, rect(x, y0, x + 22.0, y1), brush, color) }
         } else {
@@ -4168,6 +4186,11 @@ const fn dir_width(cfg: &Config) -> f32 {
     if cfg.use_text_labels { 22.0 } else { ARROW_BOX_W_DIP }
 }
 
+#[inline]
+const fn tb_dir_width(cfg: &Config) -> f32 {
+    if cfg.taskbar_use_text_labels { 22.0 } else { ARROW_BOX_W_DIP }
+}
+
 /// Fast FNV-1a dirty-check key so idle ticks with identical displayed values
 /// skip Direct2D rasterization & `UpdateLayeredWindow` completely.
 struct KeyHasher(u64);
@@ -4267,6 +4290,7 @@ fn compute_tb_key(
     h.write_u64(cfg.taskbar_show_meters as u64);
     h.write_u64(cfg.taskbar_show_cpu as u64);
     h.write_u64(cfg.taskbar_show_ram as u64);
+    h.write_u64(cfg.taskbar_use_text_labels as u64);
     h.write_u64((cfg.taskbar_font_size * 10.0).round() as i32 as u64);
     hash_common_cfg(&mut h, cfg);
     h.write_str(&format_speed_cfg(s.down_bps, cfg));
